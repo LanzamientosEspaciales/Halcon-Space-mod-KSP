@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8">
+<title>KSP Círculos de Telemetría</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Inter',sans-serif;border-radius:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+  body{display:flex;justify-content:center;align-items:center}
+  #vp{width:1920px;height:1080px;position:relative;flex-shrink:0;transform-origin:center}
+  .fade{position:absolute;bottom:0;width:1020px;height:400px}
+  #fl{left:0;background:radial-gradient(ellipse 100% 100% at 0% 100%,rgba(0,0,0,1) 0%,rgba(0,0,0,.93) 36%,rgba(0,0,0,.6) 66%,rgba(0,0,0,0) 100%)}
+  #fr{right:0;background:radial-gradient(ellipse 100% 100% at 100% 100%,rgba(0,0,0,1) 0%,rgba(0,0,0,.93) 36%,rgba(0,0,0,.6) 66%,rgba(0,0,0,0) 100%)}
+  .unit{position:absolute;bottom:60px;opacity:0;transform:translateY(14px);transition:opacity .5s,transform .5s}
+  .unit.show{opacity:1;transform:none}
+  #L{left:76px} #R{right:76px}
+  /* timeline + tiempo de misión (centro abajo). Mitades fijas, solo se mueve #tl-track */
+  #tl{position:absolute;bottom:0;left:0;width:1920px;height:174px;opacity:0;transition:opacity .5s;
+      -webkit-mask-image:linear-gradient(90deg,transparent 470px,#000 800px,#000 1120px,transparent 1450px);mask-image:linear-gradient(90deg,transparent 470px,#000 800px,#000 1120px,transparent 1450px)}
+  #tl.show{opacity:1}
+  #tl-shade{position:absolute;left:50%;bottom:0;width:760px;height:150px;transform:translateX(-50%);background:radial-gradient(ellipse 50% 100% at 50% 100%,rgba(0,0,0,.92) 0%,rgba(0,0,0,.8) 36%,rgba(0,0,0,.45) 66%,rgba(0,0,0,0) 100%)}
+  #tl-past,#tl-future{position:absolute;top:70px;transform:translateY(-50%)}
+  #tl-past{left:0;width:960px;height:3.5px;background:#fff;box-shadow:0 0 8px rgba(255,255,255,.9)}
+  #tl-future{left:960px;width:960px;height:2px;background:rgba(255,255,255,.3)}
+  #tl-track{position:absolute;top:70px;left:960px;width:0;height:0}
+  #tl-mark{position:absolute;top:70px;left:960px;width:3px;height:26px;background:#fff;transform:translate(-50%,-50%)}
+  .tl-item{position:absolute;top:0;width:0;height:0;transition:left .6s cubic-bezier(.16,1,.3,1)}   /* las estimaciones se mueven suave al recalcularse */
+  .tl-label{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:13px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;text-shadow:0 2px 6px rgba(0,0,0,.9)}
+  .tl-label::after{content:'';position:absolute;left:50%;top:100%;width:1px;height:var(--h,0px);background:rgba(255,255,255,.45)}   /* rayita hasta su punto cuando la etiqueta sube de fila */
+  .tl-dot{position:absolute;top:0;left:0;transform:translate(-50%,-50%);overflow:visible}
+  #tl-timer{position:absolute;bottom:46px;left:50%;transform:translateX(-50%);font-size:30px;line-height:36px;font-weight:900;letter-spacing:.1em;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 2px 10px rgba(0,0,0,.85)}
+  #tl-name{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);white-space:nowrap;font-weight:800;font-size:12px;color:#fff;text-transform:uppercase;letter-spacing:.18em;text-shadow:0 2px 10px rgba(0,0,0,.85)}
+  .g2{display:flex;gap:14px}
+  .name{margin-top:12px;text-align:center;font-weight:800;font-size:12px;color:#fff;text-transform:uppercase;letter-spacing:.18em;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+  .gauge{position:relative;width:132px;height:132px}
+  .gauge svg{position:absolute;inset:0;width:100%;height:100%}
+  .track{fill:none;stroke:rgba(255,255,255,.25);stroke-width:6;stroke-linecap:round}
+  .prog{fill:none;stroke:#fff;stroke-width:6;stroke-linecap:round}
+  .tick{stroke:#b8c0cc;stroke-width:2;stroke-linecap:round}
+  .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+  .lab{font-weight:600;font-size:8px;color:#b8c0cc;text-transform:uppercase;letter-spacing:.24em}
+  .val{font-weight:800;font-size:26px;color:#fff;line-height:1;font-variant-numeric:tabular-nums;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+  .unt{font-weight:600;font-size:7.5px;color:#b8c0cc;text-transform:uppercase;letter-spacing:.18em}
+</style></head><body>
+<div id="vp">
+  <div class="fade" id="fl"></div><div class="fade" id="fr"></div>
+  <div id="tl"><div id="tl-shade"></div><div id="tl-past"></div><div id="tl-future"></div><div id="tl-track"></div><div id="tl-mark"></div><div id="tl-timer">T+ 00:00:00</div><div id="tl-name"></div></div>
+  <div class="unit" id="L"><div class="g2"><div class="gauge" id="g-speed"></div><div class="gauge" id="g-alt"></div></div><div class="name" id="n-l">--</div></div>
+  <div class="unit" id="R"><div class="g2"><div class="gauge" id="g-per"></div><div class="gauge" id="g-apo"></div></div><div class="name" id="n-r">--</div></div>
+</div>
+<script>
+const URL_ = location.protocol === "file:" ? "http://localhost:8085/" : "/", MS = 100;   // servido por el mod: misma dirección
+// fondo de escala de cada círculo (Kerbin: órbita baja ≈ 8.100 km/h, atmósfera 70 km)
+const MAX = { speed: 10000, alt: 150, per: 150, apo: 150 };
+
+(function(){ const f=()=>{document.getElementById('vp').style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`}; f(); addEventListener('resize',f); })();
+
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const CX=120,CY=120,R=100,A0=125,SW=290, NS='http://www.w3.org/2000/svg';
+const pol=(d,r)=>{const a=d*Math.PI/180;return{x:CX+r*Math.cos(a),y:CY+r*Math.sin(a)}};
+const arc=(s,e,r)=>{const p=pol(s,r),q=pol(e,r);return `M ${p.x} ${p.y} A ${r} ${r} 0 ${e-s>180?1:0} 1 ${q.x} ${q.y}`};
+
+// crea un círculo dentro de `root`; devuelve set(pct, texto) y el pct se suaviza solo
+function gauge(root, label, unit){
+  root.innerHTML = `<svg viewBox="0 0 240 240"></svg><div class="ctr"><span class="lab">${label}</span><span class="val">--</span><span class="unt">${unit}</span></div>`;
+  const svg=root.querySelector('svg'), val=root.querySelector('.val');
+  const mk=(c,d)=>{const p=document.createElementNS(NS,'path');p.setAttribute('class',c);if(d)p.setAttribute('d',d);svg.appendChild(p);return p};
+  mk('track',arc(A0,A0+SW,R)); const prog=mk('prog');
+  [A0,A0+SW].forEach(d=>{const a=pol(d,R-9),b=pol(d,R+9);mk('tick',`M ${a.x} ${a.y} L ${b.x} ${b.y}`)});
+  let cur=0, tgt=0;
+  const draw=()=>prog.setAttribute('d',arc(A0,A0+SW*clamp(cur,0,100)/100,R));
+  (function loop(){ cur+=(tgt-cur)*.2; if(Math.abs(tgt-cur)<.01)cur=tgt; draw(); requestAnimationFrame(loop); })();
+  return (pct,txt)=>{ tgt=pct; if(val.textContent!==txt)val.textContent=txt; };
+}
+const gSpeed=gauge(document.getElementById('g-speed'),'Velocidad','Km/h'),
+      gAlt  =gauge(document.getElementById('g-alt'),  'Altitud',  'Km'),
+      gPer  =gauge(document.getElementById('g-per'),  'Perigeo',  'Km'),
+      gApo  =gauge(document.getElementById('g-apo'),  'Apogeo',   'Km');
+
+// ── Timeline ──  los eventos vienen del mod en t.events: { title, t: segundos de misión, done }.
+// done = ya ocurrió (círculo lleno); si no, es una estimación (círculo punteado) que el mod va recalculando.
+const VIEW_MIN = 10, PX = 960 / (VIEW_MIN * 60);   // la mitad de la pantalla muestra VIEW_MIN minutos
+const trk = document.getElementById('tl-track'), tl = document.getElementById('tl'), tlTimer = document.getElementById('tl-timer');
+const dots = {};   // título -> { item, ring, inner }
+function mkDot(title){
+  const item = document.createElement('div'), lab = document.createElement('div'), svg = document.createElementNS(NS,'svg'),
+        ring = document.createElementNS(NS,'circle'), inner = document.createElementNS(NS,'circle');
+  item.className = 'tl-item'; lab.className = 'tl-label'; lab.textContent = title;
+  svg.setAttribute('width',18); svg.setAttribute('height',18); svg.setAttribute('viewBox','0 0 18 18'); svg.setAttribute('class','tl-dot');
+  [ring, inner].forEach(o => { o.setAttribute('cx',9); o.setAttribute('cy',9); svg.appendChild(o); });
+  ring.setAttribute('r',7); ring.setAttribute('fill','none'); ring.setAttribute('stroke','#fff'); ring.setAttribute('stroke-width',2.5);
+  inner.setAttribute('r',0); inner.setAttribute('fill','#fff'); inner.style.transition = 'r .4s ease';
+  item.append(lab, svg); trk.appendChild(item);
+  return { item, ring, inner, lab };
+}
+const hms = s => { s = Math.floor(Math.abs(s)); const d = Math.floor(s/86400);
+  return (d ? d + 'D / ' : '') + [Math.floor(s/3600)%24, Math.floor(s/60)%60, s%60].map(v => String(v).padStart(2,'0')).join(':'); };
+function tlUpdate(mt, name, evs){
+  trk.style.transform = `translateX(${-mt * PX}px)`;
+  tlTimer.textContent = (mt < 0 ? 'T- ' : 'T+ ') + hms(mt);
+  document.getElementById('tl-name').textContent = name;
+  const seen = {};
+  (evs || []).forEach(ev => {
+    seen[ev.title] = 1;
+    const d = dots[ev.title] || (dots[ev.title] = mkDot(ev.title));
+    d.item.style.left = ev.t * PX + 'px';
+    d.inner.setAttribute('r', ev.done ? 4.5 : 0);
+    d.ring.setAttribute('stroke-dasharray', ev.done ? 'none' : '3 2.2');   // estimado: punteado
+  });
+  for (const k in dots) if (!seen[k]) { dots[k].item.remove(); delete dots[k]; }   // el mod ya no lo informa (nuevo lanzamiento)
+
+  // etiquetas que se pisarían (eventos a pocos segundos): la que choca sube a la fila de arriba
+  const rowEnd = [], ROW_PX = 17;
+  (evs || []).slice().sort((a, b) => a.t - b.t).forEach(ev => {
+    const x = ev.t * PX, w = ev.title.length * 9.5 + 10;
+    let r = 0;
+    while (rowEnd[r] !== undefined && x - w / 2 < rowEnd[r]) r++;
+    rowEnd[r] = x + w / 2;
+    const lab = dots[ev.title].lab;
+    lab.style.bottom = (14 + r * ROW_PX) + 'px';
+    lab.style.setProperty('--h', (r * ROW_PX) + 'px');
+  });
+}
+
+const fmt=v=>v==null?'--':Math.round(v).toLocaleString('es');
+// km: con un decimal por debajo de 100 (99,9 → 0,0), entero desde 100
+const fmtKm=v=>{ if(v==null)return'--'; const r=Math.round(v*10)/10;
+  return Math.abs(r)<100?r.toLocaleString('es',{minimumFractionDigits:1,maximumFractionDigits:1}):fmt(v); };
+const pct=(v,max)=>v==null?0:v/max*100;
+const L=document.getElementById('L'), Rr=document.getElementById('R');
+
+async function tick(){
+  try{
+    const t=await(await fetch(URL_)).json();
+    // en tierra y dentro de la atmósfera: velocidad respecto del suelo; en órbita/suborbital: velocidad orbital
+    const ms=['PRELAUNCH','LANDED','SPLASHED','FLYING'].includes(t.situation)?t.surfaceSpeed:t.orbitalSpeed,
+          kmh=ms==null?null:ms*3.6, alt=t.altitude/1000,
+          per=t.periapsis==null?null:t.periapsis/1000, apo=t.apoapsis==null?null:t.apoapsis/1000;
+    gSpeed(pct(kmh,MAX.speed),fmt(kmh)); gAlt(pct(alt,MAX.alt),fmtKm(alt));
+    gPer(pct(per,MAX.per),fmtKm(per));   gApo(pct(apo,MAX.apo),fmtKm(apo));
+    document.getElementById('n-l').textContent=t.vessel;
+    document.getElementById('n-r').textContent=t.body;
+    tlUpdate(t.missionTime, t.vessel, t.events);
+    L.classList.add('show'); Rr.classList.add('show'); tl.classList.add('show');
+  }catch{ L.classList.remove('show'); Rr.classList.remove('show'); tl.classList.remove('show'); }  // KSP cerrado / fuera de vuelo
+}
+setInterval(tick,MS); tick();
+</script></body></html>

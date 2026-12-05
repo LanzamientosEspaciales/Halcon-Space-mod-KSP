@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Telemetría en directo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Diseño: "Telemetria Directo" de la guía de marca Halcon Space (tokens: rojo #E8313A, telemetría #49C6E5, vacío #0A0A0A) */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;font-family:'IBM Plex Sans',sans-serif;color:#F2F2F0;transform-origin:center;transition:opacity .5s}
+  #stage.off{opacity:0}
+  .mono{font-family:'IBM Plex Mono',monospace;font-weight:500}
+  .big{font-family:Archivo,sans-serif;font-stretch:125%;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+  .lab{font:500 15px 'IBM Plex Mono',monospace;letter-spacing:.16em;color:#A6A6AE}
+  .unit{font:500 18px 'IBM Plex Mono',monospace;color:#A6A6AE}
+  .row{display:flex}.col{display:flex;flex-direction:column}
+  #bottom{position:absolute;left:64px;right:64px;bottom:52px;display:grid;grid-template-columns:minmax(0,1fr) 640px minmax(0,1fr);align-items:end;gap:32px}
+  .evlab{position:absolute;left:0;white-space:nowrap;font:500 12px 'IBM Plex Mono',monospace;letter-spacing:.12em}
+  .evdot{position:absolute;left:-6px;top:26px;width:8px;height:8px;border-radius:50%;box-sizing:content-box;border:2px solid}
+  .eng{position:absolute;border-radius:50%;box-sizing:border-box;border:2px solid}
+  .seg{flex:1;height:14px;border-radius:2px}
+  .hide,.cfgoff{display:none!important}
+  /* pantallas del overlay: cuenta T– · costa · completa (la de siempre); la que toque la pone tick() en la clase de #stage */
+  .scr{display:none}
+  #stage.s-cuenta #scrCuenta,#stage.s-costa #scrCosta,#stage.s-sf #scrSf{display:block}
+  #stage.s-cuenta #bottom,#stage.s-costa #bottom,#stage.s-sf #bottom,#stage.s-cuenta #chartBox,#stage.s-sf #chartBox{display:none}
+  .holdb{display:flex;align-items:center;gap:8px;padding:8px 16px;border:2px solid #FF9F1C;border-radius:6px;background:rgba(255,159,28,.16);color:#FF9F1C;font:600 26px 'IBM Plex Mono',monospace;letter-spacing:.16em;animation:hb 1.4s ease-in-out infinite}
+  .holdb i{width:7px;height:22px;background:#FF9F1C;border-radius:1px}
+  @keyframes hb{50%{opacity:.45}}
+  .pr{display:flex;justify-content:space-between;align-items:center;height:30px;font:500 14px 'IBM Plex Mono',monospace;letter-spacing:.1em}
+  .lab,.unit,.big,.mono{text-shadow:0 1px 10px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.7)}   /* sombra detrás del texto */
+</style></head><body>
+<div id="stage" class="off">
+  <!-- sombreado para que los datos se lean sobre cualquier imagen del juego: franja inferior + esquinas más oscuras donde están los datos -->
+  <div style="position:absolute;left:0;right:0;bottom:0;height:460px;pointer-events:none;background:linear-gradient(180deg,rgba(10,10,10,0) 0%,rgba(10,10,10,.55) 32%,rgba(10,10,10,.82) 68%,rgba(10,10,10,.94) 100%)"></div>
+  <div style="position:absolute;left:0;bottom:0;width:1000px;height:520px;pointer-events:none;background:radial-gradient(ellipse 100% 100% at 0% 100%,rgba(0,0,0,.85) 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%)"></div>
+  <div style="position:absolute;right:0;bottom:0;width:1000px;height:520px;pointer-events:none;background:radial-gradient(ellipse 100% 100% at 100% 100%,rgba(0,0,0,.85) 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%)"></div>
+  <div style="position:absolute;left:0;right:0;top:0;height:200px;pointer-events:none;background:linear-gradient(0deg,rgba(10,10,10,0),rgba(10,10,10,.72))"></div>
+
+  <img data-k="logo" src="assets/halcon-horizontal-blanco.svg" alt="Halcon Space" style="position:absolute;left:64px;top:52px;width:196px">
+  <div class="row" style="position:absolute;right:64px;top:54px;align-items:center;gap:14px">
+    <span id="missionTag" data-k="mision" class="mono" style="font-size:15px;letter-spacing:.14em;color:#A6A6AE"></span>
+    <span class="mono row" style="align-items:center;gap:8px;background:#C1272D;padding:7px 12px;border-radius:6px;font-size:15px;letter-spacing:.14em"><span style="width:8px;height:8px;border-radius:50%;background:#F2F2F0"></span>EN DIRECTO</span>
+  </div>
+
+  <!-- Gráfico estimado vs real -->
+  <div id="chartBox" data-k="grafico" class="col" style="position:absolute;right:64px;top:124px;width:760px;padding:24px 28px 20px;background:rgba(10,10,10,.84);border:1px solid #34343A;border-radius:12px;gap:18px">
+    <div class="row" style="justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:10px">
+      <div class="col" style="gap:6px">
+        <span class="mono" style="font-size:13px;letter-spacing:.16em;color:#E8313A">PERFIL DE ASCENSO · ESTIMADO VS REAL</span>
+        <span class="big" style="font-size:24px;line-height:1.1">Velocidad y altura</span>
+      </div>
+      <div class="mono row" style="gap:20px;font-size:13px;letter-spacing:.12em;color:#A6A6AE">
+        <span id="legEst" class="row" style="align-items:center;gap:8px"><span style="width:26px;height:0;border-top:2px dashed #A6A6AE"></span>ESTIMADO</span>
+        <span class="row" style="align-items:center;gap:8px"><span style="width:26px;height:3px;background:#F2F2F0"></span>REAL</span>
+      </div>
+    </div>
+    <svg id="chart" viewBox="0 0 704 292" style="width:100%;display:block;overflow:visible" font-family="IBM Plex Mono, monospace" font-size="12"></svg>
+    <div class="col" style="gap:10px;padding-top:14px;border-top:1px solid #242427">
+      <div class="mono row" style="align-items:center;gap:10px;white-space:nowrap;font-size:13px;letter-spacing:.1em;color:#A6A6AE"><span style="width:10px;height:10px;border-radius:2px;background:#E8313A"></span><span style="width:104px;color:#F2F2F0">VELOCIDAD</span><span>REAL <span id="cVelReal" style="color:#F2F2F0">--</span></span><span>EST. <span id="cVelEst" style="color:#F2F2F0">--</span></span><span>km/h</span><span id="cVelDelta" style="margin-left:auto">Δ --</span></div>
+      <div class="mono row" style="align-items:center;gap:10px;white-space:nowrap;font-size:13px;letter-spacing:.1em;color:#A6A6AE"><span style="width:10px;height:10px;border-radius:2px;background:#49C6E5"></span><span style="width:104px;color:#F2F2F0">ALTURA</span><span>REAL <span id="cAltReal" style="color:#F2F2F0">--</span></span><span>EST. <span id="cAltEst" style="color:#F2F2F0">--</span></span><span>km</span><span id="cAltDelta" style="margin-left:auto">Δ --</span></div>
+    </div>
+  </div>
+
+  <!-- Pantalla T–: misión y reloj abajo a la izquierda, y (si se enciende en el controlador) la encuesta GO / NO GO -->
+  <div id="scrCuenta" class="scr">
+    <div class="col" style="position:absolute;left:64px;bottom:52px;align-items:flex-start;gap:12px">
+      <div data-k="mision" class="row" style="align-items:center;gap:12px;white-space:nowrap"><span style="width:4px;height:18px;background:#E8313A"></span><span id="cuMis" class="big" style="font-size:18px;letter-spacing:.2em;color:#A6A6AE"></span></div>
+      <div class="row" style="align-items:center;gap:20px"><span id="cuClock" data-k="reloj" class="mono" style="font-size:52px;line-height:1;letter-spacing:.02em;font-variant-numeric:tabular-nums">T– 00:00:00</span><span id="cuHold" class="holdb hide"><i></i><i></i>HOLD</span></div>
+    </div>
+    <div id="pollBox" class="col" style="position:absolute;right:64px;top:112px;width:380px;padding:18px 22px 16px;background:rgba(10,10,10,.5);backdrop-filter:blur(6px);border:1px solid rgba(242,242,240,.28);border-radius:12px;gap:12px">
+      <div class="row" style="justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:13px;letter-spacing:.16em;color:#E8313A">ENCUESTA GO / NO GO</span><span id="pollCount" class="mono" style="font-size:13px;letter-spacing:.12em"></span></div>
+      <div id="pollRows" class="col"></div>
+      <div id="pollSum" class="mono" style="padding-top:12px;border-top:1px solid #34343A;font-size:14px;letter-spacing:.12em"></div>
+    </div>
+  </div>
+
+  <!-- Pantalla costa: la nave va sin motores (entre quemas): velocidad · reloj y misión · altitud en un solo panel abajo al centro -->
+  <div id="scrCosta" class="scr" style="position:absolute;left:50%;bottom:40px;width:860px;height:124px;transform:translateX(-50%)">
+    <div aria-hidden="true" style="position:absolute;inset:0;backdrop-filter:blur(6px);clip-path:polygon(24px 40px,241px 40px,275px 2px,585px 2px,619px 40px,836px 40px,858px 62px,858px 122px,2px 122px,2px 62px)"></div>
+    <svg viewBox="0 0 860 124" width="860" height="124" aria-hidden="true" style="position:absolute;inset:0;display:block;overflow:visible"><path d="M24 40H241L275 2H585L619 40H836L858 62V122H2V62Z" fill="rgba(10,10,10,.5)" stroke="#F2F2F0" stroke-opacity=".28" stroke-width="2" stroke-linejoin="round"/><path d="M275 2H585" stroke="#E8313A" stroke-width="4"/></svg>
+    <div data-k="vel" class="col" style="position:absolute;left:20px;top:50px;width:204px;gap:6px;align-items:center"><span class="lab" style="font-size:14px">VELOCIDAD</span><div class="row" style="align-items:baseline;gap:8px"><span id="coVel" class="big" style="font-size:40px">0</span><span class="unit" style="font-size:16px">km/h</span></div></div>
+    <div data-k="reloj" class="col" style="position:absolute;left:275px;width:310px;top:26px;gap:8px;align-items:center"><span id="coClock" class="mono" style="white-space:nowrap;font-size:42px;line-height:1;letter-spacing:.02em;font-variant-numeric:tabular-nums">T+ 00:00:00</span><span id="coMis" class="big" style="margin-top:6px;font-size:16px;letter-spacing:.2em;color:#A6A6AE"></span></div>
+    <div data-k="alt" class="col" style="position:absolute;left:636px;top:50px;width:204px;gap:6px;align-items:center"><span class="lab" style="font-size:14px">ALTITUD</span><div class="row" style="align-items:baseline;gap:8px"><span id="coAlt" class="big" style="font-size:40px">0</span><span id="coAltU" class="unit" style="font-size:16px">m</span></div></div>
+  </div>
+
+  <!-- Pantalla Static Fire (a mano desde el controlador): estado, misión y reloj abajo a la izquierda; empuje, propelente y motores a la derecha -->
+  <div id="scrSf" class="scr">
+    <div class="col" style="position:absolute;left:64px;bottom:52px;align-items:flex-start;gap:14px">
+      <span id="sfState" class="mono" style="font-size:15px;letter-spacing:.14em;border:1px solid;border-radius:4px;padding:4px 10px;background:rgba(10,10,10,.5)"></span>
+      <div data-k="mision" class="row" style="align-items:center;gap:12px;white-space:nowrap"><span style="width:4px;height:18px;background:#E8313A"></span><span class="big" style="font-size:18px;letter-spacing:.2em;color:#A6A6AE"><span id="sfMis"></span> · STATIC FIRE</span></div>
+      <div class="row" style="align-items:center;gap:20px"><span id="sfClock" data-k="reloj" class="mono" style="font-size:52px;line-height:1;letter-spacing:.02em;font-variant-numeric:tabular-nums">T– 00:00:00</span><span id="sfHold" class="holdb hide"><i></i><i></i>HOLD</span></div>
+    </div>
+    <div data-k="sfPanel" class="col" style="position:absolute;right:64px;top:112px;width:400px;box-sizing:border-box;padding:20px 24px 22px;background:rgba(10,10,10,.92);border:1px solid rgba(242,242,240,.28);border-radius:12px;gap:16px">
+      <div class="row" style="justify-content:space-between;align-items:baseline;gap:16px"><span class="mono" style="font-size:13px;letter-spacing:.1em;color:#E8313A;white-space:nowrap">STATIC FIRE · <span id="sfVeh"></span></span></div>
+      <div class="col" style="gap:8px"><span class="lab">EMPUJE</span>
+        <div class="row" style="align-items:baseline;gap:10px"><span id="sfThr" class="big" style="font-size:52px">0</span><span class="unit">kN</span></div>
+        <div style="height:10px;border-radius:2px;background:#242427;overflow:hidden"><div id="sfThrBar" style="height:100%;width:0;background:#F2F2F0"></div></div>
+        <span id="sfPct" class="mono" style="font-size:13px;letter-spacing:.12em;color:#A6A6AE"></span></div>
+      <div class="col" style="gap:12px"><span class="lab">PROPELENTE</span><div class="col" style="gap:6px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:14px;letter-spacing:.12em">LOX</span><span id="sfLox" class="big" style="font-size:24px">--</span></div><div style="height:8px;border-radius:2px;background:#242427;overflow:hidden"><div id="sfLoxBar" style="height:100%;width:0;background:#49C6E5"></div></div></div><div class="col" style="gap:6px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:14px;letter-spacing:.12em">RP-1</span><span id="sfRp" class="big" style="font-size:24px">--</span></div><div style="height:8px;border-radius:2px;background:#242427;overflow:hidden"><div id="sfRpBar" style="height:100%;width:0;background:#8E9AAB"></div></div></div></div>
+      <div data-k="sfMotores" class="row" style="align-items:center;gap:22px"><div id="sfEng" data-s="132" style="position:relative;width:132px;height:132px;border-radius:50%;border:1px solid #34343A;box-sizing:border-box;flex:none"></div>
+        <div class="col" style="gap:6px"><span class="lab">MOTORES</span><span id="sfEngC" class="big" style="font-size:34px"></span></div></div>
+    </div>
+  </div>
+
+  <div id="bottom">
+    <!-- izquierda: velocidad y altura -->
+    <div class="col" style="gap:18px">
+      <div data-k="mision" class="row" style="align-items:center;gap:12px;white-space:nowrap">
+        <span style="width:4px;height:18px;background:#E8313A"></span>
+        <span id="stageLabel" class="mono" style="font-size:16px;letter-spacing:.14em">PRIMERA ETAPA</span>
+        <span id="vehicleLabel" class="mono" style="font-size:16px;letter-spacing:.14em;color:#6E6E76"></span>
+      </div>
+      <div class="row" style="gap:36px;align-items:flex-end">
+        <div data-k="vel" class="col" style="gap:6px"><span class="lab">VELOCIDAD</span><div class="row" style="align-items:baseline;gap:10px"><span id="vel" class="big" style="font-size:56px;min-width:4ch;text-align:right">0</span><span class="unit">km/h</span></div></div>
+        <div data-k="alt" class="col" style="gap:6px"><span class="lab">ALTURA</span><div class="row" style="align-items:baseline;gap:10px"><span id="alt" class="big" style="font-size:56px;min-width:3.4ch;text-align:right">0</span><span id="altUnit" class="unit">m</span></div></div>
+      </div>
+    </div>
+
+    <!-- centro: reloj y timeline -->
+    <div class="col" style="align-items:center;gap:14px">
+      <div data-k="reloj" class="row" style="align-items:center;gap:12px;height:30px">
+        <span id="evNow" class="mono hide" style="font-size:15px;letter-spacing:.14em;color:#0A0A0A;background:#F2F2F0;padding:5px 12px;border-radius:4px"></span>
+        <span id="evNext" class="mono hide" style="font-size:15px;letter-spacing:.14em;color:#A6A6AE">PRÓXIMO · <span id="evNextName" style="color:#F2F2F0"></span> · <span id="evNextIn"></span></span>
+      </div>
+      <span id="clock" data-k="reloj" class="mono" style="font-size:56px;line-height:1;letter-spacing:.02em;font-variant-numeric:tabular-nums">T+ 00:00:00</span>
+      <span id="missionName" data-k="reloj" class="big" style="font-size:18px;letter-spacing:.2em;color:#A6A6AE"></span>
+      <div id="timeline" data-k="timeline" style="position:relative;width:600px;height:64px;margin-top:4px">
+        <div style="position:absolute;left:0;right:0;top:31px;height:2px;background:#34343A"></div>
+        <div id="progress" style="position:absolute;left:0;top:31px;height:2px;background:#E8313A;width:0"></div>
+        <div id="events"></div>
+        <span id="cursor" style="position:absolute;top:22px;left:0;width:2px;height:20px;margin-left:-1px;background:#F2F2F0"></span>
+      </div>
+    </div>
+
+    <!-- derecha: motores/G/combustible (primera etapa) o órbita (segunda etapa) -->
+    <div class="col" style="justify-self:end;align-items:flex-end;gap:18px">
+      <div id="boosterPanel" class="row" style="align-items:flex-end;gap:44px">
+        <div data-k="motores" class="col" style="align-items:center;gap:10px">
+          <div id="engBox" data-s="132" style="position:relative;width:132px;height:132px;border-radius:50%;border:1px solid #34343A"></div>
+          <span class="mono" style="white-space:nowrap;font-size:15px;letter-spacing:.14em;color:#A6A6AE">MOTORES <span id="engLabel" style="color:#F2F2F0">--</span></span>
+        </div>
+        <div class="col" style="gap:22px;width:260px">
+          <div data-k="g" class="col" style="gap:8px">
+            <div class="row" style="justify-content:space-between;align-items:baseline"><span class="lab">FUERZA G</span><span id="g" class="big" style="font-size:34px">0,0</span></div>
+            <div id="gSegs" class="row" style="gap:4px"></div>
+          </div>
+          <div data-k="comb" class="col" style="gap:8px">
+            <div class="row" style="justify-content:space-between;align-items:baseline"><span class="lab">COMBUSTIBLE</span><span id="fuel" class="big" style="font-size:34px">--</span></div>
+            <div style="height:14px;border-radius:2px;background:#242427;overflow:hidden"><div id="fuelBar" style="height:100%;width:0;background:#F2F2F0"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="orbitPanel" class="col hide" style="align-items:flex-end;gap:20px">
+        <span id="orbitNominal" class="mono hide" style="font-size:15px;letter-spacing:.14em;color:#3DD68C;border:1px solid #3DD68C;border-radius:4px;padding:4px 10px">● ÓRBITA NOMINAL</span>
+        <div data-k="orbita" class="row" style="gap:28px">
+          <div class="col" style="gap:6px;align-items:flex-end"><span class="lab">APOGEO</span><div class="row" style="align-items:baseline;gap:8px"><span id="apo" class="big" style="font-size:36px">0</span><span class="unit">km</span></div></div>
+          <div class="col" style="gap:6px;align-items:flex-end"><span class="lab">PERIGEO</span><div class="row" style="align-items:baseline;gap:8px"><span id="peri" class="big" style="font-size:36px">0</span><span class="unit">km</span></div></div>
+          <div class="col" style="gap:6px;align-items:flex-end"><span class="lab">INCLINACIÓN</span><div class="row" style="align-items:baseline;gap:8px"><span id="inc" class="big" style="font-size:36px">0</span><span class="unit">°</span></div></div>
+        </div>
+        <div data-k="comb" class="row" style="align-items:center;gap:20px">
+          <div id="engBox2" data-s="92" style="position:relative;flex:none;width:92px;height:92px;border-radius:50%;border:1px solid #34343A"></div>
+          <div class="col" style="gap:8px;width:308px">
+            <div class="row" style="justify-content:space-between;align-items:baseline"><span class="lab" style="white-space:nowrap">COMBUSTIBLE S2 <span id="engLabel2" style="margin-left:8px;font-size:12px;letter-spacing:.1em;color:#F2F2F0;border:1px solid #34343A;border-radius:4px;padding:2px 6px">--</span></span><span id="fuel2" class="big" style="font-size:28px;white-space:nowrap">--</span></div>
+            <div style="height:10px;border-radius:2px;background:#242427;overflow:hidden"><div id="fuel2Bar" style="height:100%;width:0;background:#F2F2F0"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ── Configuración ──
+   ?fondo=croma     → fondo verde croma (por defecto transparente, para OBS)
+   ?grafico=1       → gráfico altura/velocidad estimado vs real al inicio (después manda el controlador)
+   ?timeline=1      → timeline de eventos al inicio                       (idem)
+   Los datos vienen del mod: / (telemetría), /history (curva real) y, cuando exista, /profile (curva estimada). */
+const BASE = location.protocol === 'file:' ? 'http://localhost:8085' : '', MS = 100;   // servido por el mod: misma dirección; abierto como archivo: al puerto del mod
+const qs = new URLSearchParams(location.search);
+const stage = document.getElementById('stage');
+const $ = id => document.getElementById(id);
+/* Qué se muestra lo decide controlador.html (se guarda en el mod, /config); los parámetros de arriba solo fijan el valor inicial. */
+let cfg = { grafico: qs.get('grafico') === '1', timeline: qs.get('timeline') === '1', croma: qs.get('fondo') === 'croma' };
+const shown = k => cfg[k] !== false && cfg[k] !== 0;   // lo que no está en la config se muestra
+function applyCfg() {
+  document.querySelectorAll('[data-k]').forEach(e => e.classList.toggle('cfgoff', !shown(e.dataset.k)));
+  stage.style.background = cfg.croma ? '#00B140' : '';
+}
+const pollCfg = () => fetch(BASE + '/config', { cache: 'no-store' }).then(r => r.json()).then(c => { cfg = Object.assign(cfg, c); applyCfg(); }).catch(() => {});
+setInterval(pollCfg, 1000); applyCfg(); pollCfg();
+
+(function(){ const f = () => { stage.style.transform = `translate(-50%,-50%) scale(${Math.min(innerWidth/1920, innerHeight/1080)})`; }; f(); addEventListener('resize', f); })();
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const num = (v, d) => { const neg = v < 0; v = Math.abs(v); let [i, f] = v.toFixed(d).split('.'); i = i.replace(/\B(?=(\d{3})+(?!\d))/g, '.'); return (neg && v >= Math.pow(10, -d) / 2 ? '−' : '') + i + (f ? ',' + f : ''); };
+const mmss = s => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+
+/* ── Motores ── */
+// Dibuja los motores dentro de un círculo `box` (data-s = su tamaño en px; el diseño original es de 132 px).
+function drawEngines(box, engines) {
+  const n = engines.length, S = +box.dataset.s || 132, k = S / 132, c = S / 2;
+  const sig = n + ':' + engines.map(e => e.firing ? 1 : 0).join('');
+  if (sig === box._sig) return; box._sig = sig;
+  box.textContent = '';
+  const dots = [];
+  if (n === 1) dots.push({ x: c - 29 * k, y: c - 29 * k, d: 58 * k });
+  else if (n > 1) {
+    const ring = n - 1, r = 42 * k, d = Math.min(26 * k, Math.floor(2 * Math.PI * r / ring) - 4);
+    dots.push({ x: c - d / 2, y: c - d / 2, d });
+    const start = ring === 2 ? 0 : -Math.PI / 2;   // con 2 laterales (SRB) van a izquierda y derecha del motor central; si no, el anillo arranca arriba
+    for (let i = 0; i < ring; i++) { const a = i / ring * Math.PI * 2 + start; dots.push({ x: c + r * Math.cos(a) - d / 2, y: c + r * Math.sin(a) - d / 2, d }); }
+  }
+  dots.forEach((p, i) => {
+    const on = engines[i] && engines[i].firing, el = document.createElement('span');
+    el.className = 'eng';
+    el.style.cssText = `left:${p.x}px;top:${p.y}px;width:${p.d}px;height:${p.d}px;border-color:${on ? '#F2F2F0' : '#34343A'};background:${on ? '#F2F2F0' : 'transparent'};box-shadow:${on ? `0 0 0 ${4 * k}px rgba(232,49,58,.45), 0 0 ${18 * k}px rgba(255,90,82,.55)` : 'none'}`;
+    box.appendChild(el);
+  });
+}
+const gSegs = $('gSegs'); for (let i = 0; i < 10; i++) { const s = document.createElement('span'); s.className = 'seg'; gSegs.appendChild(s); }
+
+/* ── Combustible: la etapa con menor número es la superior; el resto es la primera ── */
+const PROP = ['LiquidFuel', 'Oxidizer', 'SolidFuel'];
+function fuelPct(stages) {
+  const gs = (stages || []).map(g => { let a = 0, m = 0; PROP.forEach(k => { if (g.resources[k]) { a += g.resources[k].amount; m += g.resources[k].max; } }); return { stage: g.stage, a, m }; }).filter(g => g.m > 0);
+  if (!gs.length) return { first: null, upper: null };
+  const top = Math.min(...gs.map(g => g.stage)), up = gs.find(g => g.stage === top), rest = gs.filter(g => g.stage !== top);
+  const pct = a => a.m ? a.a / a.m * 100 : null;
+  const sum = rest.reduce((s, g) => ({ a: s.a + g.a, m: s.m + g.m }), { a: 0, m: 0 });
+  return { first: rest.length ? pct(sum) : pct(up), upper: pct(up) };
+}
+const fuelColor = p => p < 10 ? '#F5B83D' : '#F2F2F0';
+function setFuel(txtId, barId, p) {
+  $(txtId).textContent = p == null ? '--' : num(p, p < 10 ? 1 : 0) + ' %';
+  $(barId).style.width = (p == null ? 0 : clamp(p, 0, 100)) + '%'; $(barId).style.background = $(txtId).style.color = fuelColor(p == null ? 100 : p);
+}
+
+/* ── Timeline de eventos (vienen del mod en t.events) ── */
+let span = 300;
+const evBox = $('events'), W = 600, SLOTS = [2, 46, -16, 64];
+function drawEvents(evs, T) {
+  const mx = Math.max(T, ...evs.map(e => e.t));
+  span = Math.max(span, Math.ceil(mx * 1.05 / 60) * 60, 300);   // solo crece: el timeline no se "reescala" hacia atrás
+  const end = [-1e9, -1e9, -1e9, -1e9];
+  evBox.textContent = '';
+  evs.slice().sort((a, b) => a.t - b.t).forEach(e => {
+    const x = e.t / span * W, w = e.title.length * 8.7 + 6, lx = clamp(x, w / 2 - 6, W - w / 2 + 6);
+    let s = end.findIndex(v => lx - w / 2 >= v + 4); if (s < 0) s = end.indexOf(Math.min(...end));
+    end[s] = lx + w / 2;
+    const col = document.createElement('div'); col.style.cssText = `position:absolute;top:0;left:${x}px;height:64px`;
+    const ring = e.done ? '#E8313A' : '#6E6E76';
+    col.innerHTML = `<span class="evdot" style="border-color:${ring};background:${e.done ? '#E8313A' : '#0A0A0A'}"></span>` +
+      `<span class="evlab" style="top:${SLOTS[s]}px;transform:translateX(${lx - x - w / 2}px);color:${e.done ? '#F2F2F0' : '#6E6E76'}">${e.title}</span>`;
+    evBox.appendChild(col);
+  });
+  const px = clamp(T / span, 0, 1) * W;
+  $('progress').style.width = px + 'px'; $('cursor').style.left = px + 'px';
+}
+
+/* ── Gráfico estimado vs real ── */
+let history = [], profile = null, vMax = 3000, aMax = 90;
+async function getJSON(path) { const r = await fetch(BASE + path, { cache: 'no-store' }); if (!r.ok) throw 0; return r.json(); }
+const pollHistory = () => getJSON('/history').then(h => { history = h; }).catch(() => {});
+const pollProfile = () => getJSON('/profile').then(p => { profile = Array.isArray(p) && p.length ? p : null; }).catch(() => { profile = null; });   // aún no existe en el mod: sin curva estimada
+setInterval(pollHistory, 1000); setInterval(pollProfile, 10000); pollHistory(); pollProfile();
+
+const X0 = 52, XW = 600, Y0 = 260, YH = 250;
+function interp(pts, t, key) {
+  if (!pts.length) return null;
+  if (t <= pts[0].t) return pts[0][key]; if (t >= pts[pts.length - 1].t) return pts[pts.length - 1][key];
+  let lo = 0, hi = pts.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m].t <= t) lo = m; else hi = m; }
+  const f = (t - pts[lo].t) / (pts[hi].t - pts[lo].t || 1); return pts[lo][key] + (pts[hi][key] - pts[lo][key]) * f;
+}
+function drawChart(T, cur, evs) {
+  const kmh = p => p.speed * 3.6, km = p => p.altitude / 1000;
+  const real = history.slice(); if (cur) real.push(cur);
+  const all = real.concat(profile || []);
+  vMax = Math.max(vMax, Math.ceil(Math.max(0, ...all.map(kmh)) * 1.05 / 3000) * 3000);
+  aMax = Math.max(aMax, Math.ceil(Math.max(0, ...all.map(km)) * 1.05 / 30) * 30);
+  const X = t => X0 + clamp(t / span, 0, 1) * XW, YV = v => Y0 - clamp(v / vMax, 0, 1) * YH, YA = a => Y0 - clamp(a / aMax, 0, 1) * YH;
+  const path = (pts, f, Y) => pts.length ? 'M' + pts.map(p => X(p.t).toFixed(1) + ' ' + Y(f(p)).toFixed(1)).join('L') : '';
+  const meco = evs.find(e => e.title === 'MECO');
+  const step = span <= 600 ? 120 : span <= 1800 ? 300 : 600;
+  let s = `<g stroke="#F2F2F0" stroke-opacity=".07"><path d="M52 10H652M52 93.3H652M52 176.7H652"></path></g><path d="M52 260H652" stroke="#34343A" stroke-width="1.5"></path>`;
+  s += '<g fill="#E8313A" text-anchor="end">' + [0, 1, 2, 3].map(i => `<text x="42" y="${264 - i * 83.3}">${num(vMax * i / 3, 0)}</text>`).join('') + '</g>';
+  s += '<g fill="#49C6E5" text-anchor="start">' + [0, 1, 2, 3].map(i => `<text x="662" y="${264 - i * 83.3}">${num(aMax * i / 3, 0)}</text>`).join('') + '</g>';
+  s += '<text x="42" y="-6" fill="#6E6E76" text-anchor="end" letter-spacing="1">km/h</text><text x="662" y="-6" fill="#6E6E76" letter-spacing="1">km</text>';
+  s += '<g fill="#6E6E76" text-anchor="middle">' + Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => `<text x="${X(i * step).toFixed(1)}" y="284">${i ? Math.floor(i * step / 60) + ':' + String(i * step % 60).padStart(2, '0') : 'T+0:00'}</text>`).join('') + '</g>';
+  if (meco) s += `<path d="M${X(meco.t).toFixed(1)} 10V260" stroke="#6E6E76" stroke-dasharray="2 4"></path><text x="${(X(meco.t) + 6).toFixed(1)}" y="24" fill="#6E6E76" letter-spacing="1.5">MECO</text>`;
+  if (profile) {
+    s += `<path d="${path(profile, p => km(p), YA)}" fill="none" stroke="#49C6E5" stroke-opacity=".6" stroke-width="2" stroke-dasharray="6 6"></path>`;
+    s += `<path d="${path(profile, kmh, YV)}" fill="none" stroke="#E8313A" stroke-opacity=".6" stroke-width="2" stroke-dasharray="6 6"></path>`;
+  }
+  s += `<path d="${path(real, km, YA)}" fill="none" stroke="#49C6E5" stroke-width="3" stroke-linejoin="round"></path>`;
+  s += `<path d="${path(real, kmh, YV)}" fill="none" stroke="#E8313A" stroke-width="3" stroke-linejoin="round"></path>`;
+  if (cur) {
+    const cx = X(T).toFixed(1);
+    s += `<path d="M${cx} 10V260" stroke="#F2F2F0" stroke-opacity=".35"></path>`;
+    s += `<circle cx="${cx}" cy="${YA(km(cur))}" r="6" fill="#0A0A0A" stroke="#49C6E5" stroke-width="3"></circle><circle cx="${cx}" cy="${YV(kmh(cur))}" r="6" fill="#0A0A0A" stroke="#E8313A" stroke-width="3"></circle>`;
+  }
+  $('chart').innerHTML = s;
+
+  // lecturas: real, estimado y diferencia (si no hay curva estimada, solo lo real)
+  const rv = cur ? kmh(cur) : 0, ra = cur ? km(cur) : 0;
+  $('cVelReal').textContent = num(rv, 0); $('cAltReal').textContent = num(ra, 1);
+  $('legEst').classList.toggle('hide', !profile);
+  const dEl = (id, d, u, tol) => { const e = $(id); if (d == null) { e.textContent = 'Δ --'; e.style.color = '#6E6E76'; return; } e.textContent = 'Δ ' + (d >= 0 ? '+' : '') + num(d, u === 'km' ? 1 : 0) + ' ' + u; e.style.color = Math.abs(d) <= tol ? '#3DD68C' : '#F5B83D'; };
+  if (profile) {
+    const ev = interp(profile, T, 'speed') * 3.6, ea = interp(profile, T, 'altitude') / 1000;
+    $('cVelEst').textContent = num(ev, 0); $('cAltEst').textContent = num(ea, 1);
+    dEl('cVelDelta', rv - ev, 'km/h', Math.max(90, ev * 0.03)); dEl('cAltDelta', ra - ea, 'km', Math.max(0.5, ea * 0.03));
+  } else { $('cVelEst').textContent = $('cAltEst').textContent = '--'; dEl('cVelDelta', null); dEl('cAltDelta', null); }
+}
+
+/* ── Encuesta GO / NO GO (cfg.poll = { estación: 'go' | 'nogo' | 'espera' }, la rellena el controlador) ── */
+const STN = ['DIRECTOR DE VUELO', 'PROPULSIÓN', 'RECUPERACIÓN', 'METEOROLOGÍA', 'SEGURIDAD DE RANGO', 'CLIENTE'];
+const PS = { go: ['● GO', '#3DD68C'], nogo: ['▲ NO GO', '#FF5A52'], espera: ['○ ESPERA', '#A6A6AE'] };
+let lastFire = Date.now();
+function drawPoll() {
+  const p = cfg.poll || {}, st = STN.map(n => PS[p[n]] ? p[n] : 'espera'), go = st.filter(s => s === 'go').length, no = st.includes('nogo'), all = go === st.length;
+  $('pollRows').innerHTML = STN.map((n, i) => `<div class="pr"><span style="color:${st[i] === 'espera' ? '#A6A6AE' : '#F2F2F0'}">${n}</span><span style="color:${PS[st[i]][1]};min-width:92px;text-align:right;white-space:nowrap">${PS[st[i]][0]}</span></div>`).join('');
+  $('pollCount').textContent = go + '/' + st.length + ' GO';
+  $('pollSum').textContent = all ? 'TODOS GO PARA LANZAMIENTO' : no ? 'NO GO · EN REVISIÓN' : 'ENCUESTA EN CURSO';
+  $('pollSum').style.color = all ? '#3DD68C' : no ? '#FF5A52' : '#A6A6AE';
+}
+
+/* ── Static Fire: empuje y motores reales (t.thrust en kN); el nominal es el mayor empuje visto desde que se abrió el overlay ── */
+let thrMax = 0, sfFired = false;
+function drawSf(t, Tc, clk, mis, veh) {
+  const thr = t.thrust || 0, on = thr > 0.5, eng = t.engines || [];
+  if (on) sfFired = true; thrMax = Math.max(thrMax, thr);
+  const ramp = thrMax ? thr / thrMax : 0, fp = fuelPct(t.stages).first;
+  const hi = eng.length ? Math.max(...eng.map(e => e.stage)) : 0;
+  const octa = es => es.flatMap(e => e.nozzles ? Array.from({ length: 9 }, (_, i) => ({ firing: e.firing && (e.nozzles === 9 || i === 0 || (e.nozzles === 3 && (i === 1 || i === 5))) })) : [e]);
+  const es = octa(eng.filter(e => e.stage === hi)), n = es.filter(e => e.firing).length;
+  const st = on ? ['● MOTORES ENCENDIDOS', '#FF5A52'] : sfFired ? ['● APAGADO NOMINAL', '#3DD68C'] : Tc < -10 ? ['CUENTA ATRÁS', '#A6A6AE'] : ['SECUENCIA DE ENCENDIDO', '#A6A6AE'];
+  const s = $('sfState'); s.textContent = st[0]; s.style.display = st[0] === 'CUENTA ATRÁS' ? 'none' : ''; s.style.color = s.style.borderColor = st[1];
+  $('sfMis').textContent = mis; $('sfVeh').textContent = veh; $('sfClock').textContent = clk;
+  $('sfThr').textContent = num(thr, 0); $('sfThrBar').style.width = ramp * 100 + '%';
+  $('sfPct').textContent = Math.round(ramp * 100) + ' % DEL NOMINAL';
+  const rs = (k) => { let a = 0, m = 0; (t.stages || []).filter(g => g.stage !== Math.min(...t.stages.map(x => x.stage)) || t.stages.length === 1).forEach(g => { const r = g.resources[k]; if (r) { a += r.amount; m += r.max; } }); return m ? a / m * 100 : null; };
+  [['sfLox', rs('Oxidizer')], ['sfRp', rs('LiquidFuel')]].forEach(([id, p]) => { $(id).textContent = p == null ? '--' : num(p, 1) + ' %'; $(id + 'Bar').style.width = (p == null ? 0 : clamp(p, 0, 100)) + '%'; });
+  drawEngines($('sfEng'), es);
+  $('sfEngC').textContent = es.length > 1 ? n + '/' + es.length : '';
+}
+
+/* ── Bucle principal ── */
+async function tick() {
+  let t;
+  try { t = await getJSON('/'); } catch { stage.classList.add('off'); return; }   // KSP cerrado o fuera de vuelo
+  stage.classList.remove('off');
+  const T = t.missionTime, evs = t.events || [], done = n => evs.some(e => e.title === n && e.done);
+  const second = done('STAGE SEP'), orbited = t.situation === 'ORBITING' && (t.autopilot || {}).status === 'COMPLETADO';
+
+  // misión y cohete: los de la misión elegida en el panel (Firebase); si no, los escritos en el controlador; si no, el nombre de la nave
+  const ap = t.autopilot || {}, veh = (ap.vehicle || cfg.nombreCohete || t.vessel || '').toUpperCase(), mis = (ap.mission || cfg.nombreMision || t.vessel || '').toUpperCase();
+  $('missionTag').textContent = veh + ' · ' + (t.body || '').toUpperCase();
+  $('missionName').textContent = mis;
+  $('vehicleLabel').textContent = veh;
+  $('stageLabel').textContent = !second ? 'PRIMERA ETAPA' : orbited ? 'CARGA EN ÓRBITA' : 'SEGUNDA ETAPA';
+
+  $('vel').textContent = num(t.speed * 3.6, 0);
+  $('alt').textContent = t.altitude < 1000 ? num(t.altitude, 0) : num(t.altitude / 1000, t.altitude < 10000 ? 2 : 1);
+  $('altUnit').textContent = t.altitude < 1000 ? 'm' : 'km';
+
+  // reloj: antes del despegue, el T-0 del controlador (o el de la misión elegida) con su hold; en vuelo, el tiempo de misión del juego
+  const t0 = Date.parse(cfg.t0 || ap.t0), L = (cfg.letra || 'T').toUpperCase().slice(0, 2);
+  const Tc = cfg.hold && isFinite(cfg.holdMs) ? -cfg.holdMs / 1000 : isFinite(t0) ? (Date.now() - t0) / 1000 : T;   // igual que el controlador: si hay T-0 (manual o de la misión), manda ese reloj también en vuelo
+  const clk = (Tc < 0 ? L + '– ' : L + '+ ') + [Math.floor(Math.abs(Tc) / 3600), Math.floor(Math.abs(Tc) / 60) % 60, Math.floor(Math.abs(Tc)) % 60].map(n => String(n).padStart(2, '0')).join(':');
+  $('clock').textContent = $('cuClock').textContent = $('coClock').textContent = clk;
+  const hold = !!cfg.hold; $('cuHold').classList.toggle('hide', !hold); $('sfHold').classList.toggle('hide', !hold);
+  $('cuMis').textContent = $('coMis').textContent = mis;
+  $('coVel').textContent = $('vel').textContent; $('coAlt').textContent = $('alt').textContent; $('coAltU').textContent = $('altUnit').textContent;
+  // pantalla: T– antes del despegue; costa = sin ningún motor encendido durante 6 s seguidos (no parpadea entre MECO y SES); si no, la completa. cfg.escena la fuerza.
+  if (T <= 0 || (t.engines || []).some(e => e.firing)) lastFire = Date.now();
+  const auto = Tc < 0 && T <= 0 ? 'cuenta' : T > 0 && !orbited && t.altitude > 0 && Date.now() - lastFire > 6000 ? 'costa' : 'completa';
+  const scr = ['cuenta', 'costa', 'completa', 'sf'].includes(cfg.escena) ? cfg.escena : auto;
+  stage.classList.toggle('s-cuenta', scr === 'cuenta'); stage.classList.toggle('s-costa', scr === 'costa'); stage.classList.toggle('s-sf', scr === 'sf');
+  if (scr === 'sf') drawSf(t, Tc, clk, mis, veh);
+  $('pollBox').classList.toggle('hide', !(cfg.pollOn && scr === 'cuenta'));
+  if (cfg.pollOn && scr === 'cuenta') drawPoll();
+  const now = evs.filter(e => e.done && T >= e.t && T - e.t < 6).sort((a, b) => b.t - a.t)[0];
+  const next = evs.filter(e => !e.done).sort((a, b) => a.t - b.t)[0];
+  $('evNow').classList.toggle('hide', !now); if (now) $('evNow').textContent = now.title;
+  $('evNext').classList.toggle('hide', !!now || !next);
+  if (next) { $('evNextName').textContent = next.title; $('evNextIn').textContent = 'T– ' + mmss(next.t - T); }
+  if (shown('timeline')) drawEvents(evs, T);
+
+  const eng = t.engines || [], fp = fuelPct(t.stages);
+  $('boosterPanel').classList.toggle('hide', second); $('orbitPanel').classList.toggle('hide', !second);
+  // El mod informa todos los motores (también los de separación). Primera etapa = los de mayor número de etapa (se encienden en el
+  // despegue: central + SRB); etapa superior = los de menor número. Los demás (motores de separación) no se muestran.
+  const hi = eng.length ? Math.max(...eng.map(e => e.stage)) : 0, lo = eng.length ? Math.min(...eng.map(e => e.stage)) : 0;
+  // Octaweb: una parte con `nozzles` (9/3/1 según el modo) se dibuja con sus 9 motores; encendidos: 9 todos, 3 el central + 2 opuestos, 1 el central.
+  const octa = es => es.flatMap(e => e.nozzles ? Array.from({ length: 9 }, (_, i) => ({ firing: e.firing && (e.nozzles === 9 || i === 0 || (e.nozzles === 3 && (i === 1 || i === 5))) })) : [e]);
+  const eng1 = octa(eng.filter(e => e.stage === hi)), eng2 = octa(eng.filter(e => e.stage === lo));
+  drawEngines($('engBox'), eng1); drawEngines($('engBox2'), eng2);
+  const label = es => es.length === 1 ? '' : es.filter(e => e.firing).length + '/' + es.length;   // un solo motor: sin texto
+  $('engLabel').textContent = label(eng1); $('engLabel2').textContent = label(eng2); $('engLabel2').classList.toggle('hide', !label(eng2));
+  $('g').textContent = num(t.gForce, 1);
+  [...gSegs.children].forEach((s, i) => { s.style.background = t.gForce > i * 0.5 + 0.01 ? (i >= 8 ? '#F5B83D' : '#F2F2F0') : '#242427'; });
+  setFuel('fuel', 'fuelBar', fp.first); setFuel('fuel2', 'fuel2Bar', fp.upper);
+
+  $('apo').textContent = t.apoapsis == null ? '--' : num(t.apoapsis / 1000, 1);
+  $('peri').textContent = t.periapsis == null ? '--' : num(t.periapsis / 1000, 1); $('peri').style.color = (t.periapsis || 0) < 0 ? '#A6A6AE' : '#F2F2F0';
+  $('inc').textContent = num(t.inclination || 0, 2);
+  $('orbitNominal').classList.toggle('hide', !orbited);
+
+  if (shown('grafico')) drawChart(T, T > 0 ? { t: T, altitude: t.altitude, speed: t.speed } : null, evs);
+}
+setInterval(tick, MS); tick();
+</script></body></html>

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Video y vista vertical (estilo SpaceX)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@700&display=swap">
+<style>
+  /* Marco para el directo: el cielo de estrellas (estrellas.js) con el logo arriba y dos ventanas transparentes. En OBS va encima, como fuente
+     de navegador de 1920×1080, y las dos fuentes debajo:
+       video            x 56,   y 150, 1344×756 (16:9)
+       vista vertical   x 1440, y 150, 425×756 (9:16), con el cartel EN VIVO */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;overflow:hidden;
+    font-family:'Saira','Arial Narrow',Arial,sans-serif;color:#fff}
+  #cielo{position:absolute;left:0;top:0}
+  .ventana{position:absolute;border:2px solid rgba(255,255,255,.28)}
+  #logo{position:absolute;left:56px;top:55px;width:190px}
+  #vivo{position:absolute;left:1458px;top:168px;display:flex;align-items:center;gap:10px;padding:4px 14px 4px 12px;background:#E8313A;font-size:17px;line-height:26px;font-weight:700;letter-spacing:.16em}
+  #vivo i{width:9px;height:9px;border-radius:50%;background:#fff;animation:late 1.6s ease-in-out infinite}
+  @keyframes late{50%{opacity:.2}}
+</style></head><body>
+<div id="stage">
+  <canvas id="cielo" width="1920" height="1080"></canvas>
+  <div class="ventana" style="left:54px;top:148px;width:1348px;height:760px"></div>
+  <div class="ventana" style="left:1438px;top:148px;width:429px;height:760px"></div>
+  <img id="logo" src="assets/halcon-horizontal-blanco.svg" alt="Halcon Space">
+  <div id="vivo"><i></i>EN VIVO</div>
+</div>
+<script src="comun.js"></script>
+<script src="estrellas.js"></script>
+<script>
+Halcon.fit('stage');
+Estrellas(document.getElementById('cielo'), { brillo: .7, huecos: [[56, 150, 1344, 756], [1440, 150, 425, 756]] });
+</script></body></html>

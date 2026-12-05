@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Pantallas Falcon 9 (estilo SpaceX)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@500;700&display=swap">
+<style>
+  /* Pantallas a pantalla completa estilo SpaceX: iniciando directo, finalizando directo y sin señal, en negro con letras espaciadas.
+     Las elige y escribe la pestaña Pantallas de controlador.html, igual que a pantallas.html (en OBS va una de las dos, encima de todo).
+     Sin pantalla elegida queda transparente, y si se pierde la señal de KSP sale "sin señal" sola. */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;background:#000;color:#fff;
+    font-family:'Saira','Arial Narrow',Arial,sans-serif;font-weight:700;text-transform:uppercase;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+    opacity:0;pointer-events:none;transition:opacity .8s}
+  #stage.on{opacity:1}
+  #veh{font-size:20px;letter-spacing:.5em;padding-left:.5em;color:#8a8f98}
+  #veh:empty{display:none}
+  #titulo{font-size:88px;line-height:1.1;letter-spacing:.14em;padding-left:.14em;max-width:1700px;margin-top:36px}
+  #linea{width:120px;height:2px;background:#fff;margin:44px 0}
+  #sub{font-size:28px;letter-spacing:.24em;padding-left:.24em;color:#b8c0cc;max-width:1500px}
+  #sub:empty,#cuenta:empty{display:none}
+  #cuenta{margin-top:64px;font-size:64px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+  .senal #titulo{color:#F5B83D}
+  .senal #linea{background:#F5B83D}
+</style></head><body>
+<div id="stage">
+  <div id="veh"></div>
+  <div id="titulo"></div>
+  <div id="linea"></div>
+  <div id="sub"></div>
+  <div id="cuenta"></div>
+</div>
+<script src="comun.js"></script>
+<script>
+Halcon.fit('stage');
+const $ = id => document.getElementById(id), set = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+const TXT = {   // los mismos textos por defecto que pantallas.html (se cambian en el controlador)
+  inicio: ['El directo comienza en breve', 'Gracias por esperar'],
+  fin: ['Gracias por acompañarnos', 'Fin del directo'],
+  senal: ['Sin señal', 'Estamos recuperando la conexión con el cohete']
+};
+function tick() {
+  const c = Halcon.cfg, a = (Halcon.t && Halcon.t.autopilot) || {};
+  // pantalla elegida a mano; 'off' = ninguna aunque no haya señal; sin elegir: solo sin señal, y solo si el aviso automático no está apagado
+  let s = c.pantalla === 'off' ? '' : c.pantalla || (c.senalAuto !== false && !Halcon.senal() ? 'senal' : '');
+  if (!TXT[s]) s = '';
+  $('stage').classList.toggle('on', !!s);
+  document.body.classList.toggle('senal', s === 'senal');
+  if (!s) return;
+  set('veh', [a.vehicle || c.nombreCohete, a.mission || c.nombreMision].filter(Boolean).join(' · '));
+  set('titulo', c[s + 'Titulo'] || TXT[s][0]);
+  set('sub', c[s + 'Sub'] !== undefined && c[s + 'Sub'] !== '' ? c[s + 'Sub'] : TXT[s][1]);
+  const k = Halcon.cuenta();
+  set('cuenta', s === 'inicio' && k.hay && c.inicioCuenta !== false ? k.texto : '');
+}
+tick(); setInterval(tick, 500);
+</script></body></html>

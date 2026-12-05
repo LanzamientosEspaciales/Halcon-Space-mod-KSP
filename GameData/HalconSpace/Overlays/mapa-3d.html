@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Halcon Space · Mapa 3D</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#04060d;color:#e8edf5;font:14px 'Segoe UI',Arial,sans-serif}
+canvas{display:block}
+#hud{position:fixed;left:16px;top:16px;background:rgba(8,12,24,.78);border:1px solid #243049;border-radius:10px;padding:12px 16px;min-width:230px;backdrop-filter:blur(4px)}
+#hud h1{margin:0 0 8px;font-size:15px;letter-spacing:.08em}
+#hud div{display:flex;justify-content:space-between;gap:18px;line-height:1.55}
+#hud span{color:#8fa0bd}#hud b{font-variant-numeric:tabular-nums}
+#bar{position:fixed;right:16px;top:16px;display:flex;gap:8px}
+button{background:rgba(8,12,24,.78);color:#e8edf5;border:1px solid #243049;border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit}
+button.on{background:#2b6fd6;border-color:#2b6fd6}
+#st{position:fixed;left:16px;bottom:14px;color:#8fa0bd;font-size:12px}
+</style></head><body>
+<div id="hud"><h1 id="nom">SIN SEÑAL</h1>
+<div><span>Altura</span><b id="alt">—</b></div><div><span>Velocidad</span><b id="vel">—</b></div>
+<div><span>Apoapsis</span><b id="ap">—</b></div><div><span>Periapsis</span><b id="pe">—</b></div>
+<div><span>Latitud</span><b id="lat">—</b></div><div><span>Longitud</span><b id="lon">—</b></div></div>
+<div id="bar"><button id="bF">Seguir nave</button><button id="bO" class="on">Órbita</button><button id="bT" class="on">Traza</button></div>
+<div id="st">Arrastra para girar · rueda para acercar</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/* ---- datos fijos de Kerbin (no hace falta pedirlos al mod) ---- */
+const R = 600, ATM = 70, GM = 3.5316e12, ROT_T = 21600;            // km, km, m^3/s^2, s
+const TEX_OFF = parseFloat(new URLSearchParams(location.search).get('off') ?? '-0.075');   // desplazamiento de la textura en vueltas (se calibró con una captura de KSP; prueba ?off=-0.05 etc. para ajustar)
+const KSC = [-0.0972, -74.5576];
+const qs = new URLSearchParams(location.search), DEMO = qs.has('demo');
+const BASE = location.protocol === 'file:' ? 'http://localhost:8085' : '';
+const REMOTE = qs.get('fuente') === 'firebase' || !['localhost', '127.0.0.1', ''].includes(location.hostname);
+const rad = d => d * Math.PI / 180, $ = id => document.getElementById(id);
+
+/* ---- escena ---- */
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 200000);
+const rn = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); rn.setSize(innerWidth, innerHeight); rn.setPixelRatio(Math.min(devicePixelRatio, 2)); document.body.append(rn.domElement);
+const ctl = new THREE.OrbitControls(cam, rn.domElement); ctl.enableDamping = true; ctl.minDistance = 2; ctl.maxDistance = 20000;
+cam.position.set(900, 500, 1400);
+scene.add(new THREE.AmbientLight(0x6f7f9c, .9)); const sun = new THREE.DirectionalLight(0xffffff, 1.1); sun.position.set(3000, 1500, 2000); scene.add(sun);
+{ const p = []; for (let i = 0; i < 1500; i++) { const v = new THREE.Vector3().randomDirection ? new THREE.Vector3().randomDirection() : new THREE.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize(); p.push(v.x * 60000, v.y * 60000, v.z * 60000); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false }))); }
+
+/* lat/lon/alt (grados, grados, km) -> posición en el marco del planeta (norte = +y, este = lon creciente) */
+const ll = (lat, lon, alt = 0) => { const r = R + alt, a = rad(lat), o = rad(lon); return new THREE.Vector3(r * Math.cos(a) * Math.cos(o), r * Math.sin(a), -r * Math.cos(a) * Math.sin(o)); };
+
+const planet = new THREE.Group(); scene.add(planet);              // gira con bodyRotation
+const planetMat = new THREE.MeshPhongMaterial({ color: 0x1d5c9a, shininess: 8, map: new THREE.TextureLoader().load("assets/kerbin.jpg", x => { x.wrapS = THREE.RepeatWrapping; x.offset.x = TEX_OFF; planetMat.color.set(0xffffff); planetMat.needsUpdate = true; }) });
+planet.add(new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), planetMat));
+{ const pts = [];                                                  // malla de meridianos y paralelos cada 15°
+  for (let la = -75; la <= 75; la += 15) for (let lo = 0; lo < 360; lo += 5) pts.push(ll(la, lo, .3), ll(la, lo + 5, .3));
+  for (let lo = 0; lo < 360; lo += 15) for (let la = -90; la < 90; la += 5) pts.push(ll(la, lo, .3), ll(la + 5, lo, .3));
+  planet.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x6fa8dc, transparent: true, opacity: .28 })));
+  const eq = []; for (let lo = 0; lo < 360; lo += 2) eq.push(ll(0, lo, .5), ll(0, lo + 2, .5));
+  planet.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(eq), new THREE.LineBasicMaterial({ color: 0xffd479, transparent: true, opacity: .6 }))); }
+const ksc = new THREE.Mesh(new THREE.SphereGeometry(3, 12, 12), new THREE.MeshBasicMaterial({ color: 0xff4455 })); ksc.position.copy(ll(KSC[0], KSC[1], 1)); planet.add(ksc);
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(R + ATM, 64, 48), new THREE.MeshBasicMaterial({ color: 0x66aaff, transparent: true, opacity: .09, side: THREE.BackSide })));
+
+const trailGeo = new THREE.BufferGeometry(), trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xff9a3c })); planet.add(trail); trail.frustumCulled = false;
+const ship = new THREE.Group(); planet.add(ship);                  // marcador: núcleo + halo que late + anillo; crece al alejar la cámara
+ship.add(new THREE.Mesh(new THREE.SphereGeometry(5, 20, 20), new THREE.MeshBasicMaterial({ color: 0xff3b30, depthTest: false }))); ship.children[0].renderOrder = 10;
+const haloTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,90,60,.95)'); r.addColorStop(.3, 'rgba(255,90,60,.45)'); r.addColorStop(1, 'rgba(255,90,60,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, transparent: true, depthTest: false, blending: THREE.AdditiveBlending })); halo.scale.set(34, 34, 1); halo.renderOrder = 9; ship.add(halo);
+const ring = new THREE.Mesh(new THREE.RingGeometry(9, 10.5, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .9, side: THREE.DoubleSide, depthTest: false })); ring.renderOrder = 11; ship.add(ring);
+const drop = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff6a4d, transparent: true, opacity: .8 })); drop.frustumCulled = false; planet.add(drop);   // línea hasta el suelo
+const orbit = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x57e389 })); scene.add(orbit); orbit.frustumCulled = false;
+
+/* ---- órbita: elementos de Kepler -> puntos (marco inercial: Z norte -> y de three) ---- */
+const solveE = (M, e) => { let E = e < .8 ? M : Math.PI; for (let i = 0; i < 30; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); return E; };
+function kep(t, nu) {                                              // posición (km) en el marco inercial para la anomalía verdadera nu
+  const a = t.sma / 1000, e = t.eccentricity, p = a * (1 - e * e), r = p / (1 + e * Math.cos(nu)), u = rad(t.argPe) + nu, O = rad(t.lan + (t._dl || 0)), i = rad(t.inclination);
+  const X = r * (Math.cos(O) * Math.cos(u) - Math.sin(O) * Math.sin(u) * Math.cos(i)), Y = r * (Math.sin(O) * Math.cos(u) + Math.cos(O) * Math.sin(u) * Math.cos(i)), Z = r * Math.sin(u) * Math.sin(i);
+  return { v: new THREE.Vector3(X, Z, -Y), r };
+}
+function nuNow(t) {
+  const a = t.sma, n = Math.sqrt(GM / Math.abs(a * a * a)); let M = (t.meanAnomalyAtEpoch + n * (t.ut - t.epoch)) % (2 * Math.PI); if (M < 0) M += 2 * Math.PI;
+  const E = solveE(M, t.eccentricity); return 2 * Math.atan2(Math.sqrt(1 + t.eccentricity) * Math.sin(E / 2), Math.sqrt(1 - t.eccentricity) * Math.cos(E / 2));
+}
+function drawOrbit(t) {
+  if (!(t.sma > 0) || !(t.eccentricity < 1) || t.ut === undefined) { orbit.visible = false; return; }
+  // el modelo y el juego pueden diferir en el cero de longitud: giramos la órbita para que pase exactamente por la nave
+  const inertial = rad(t.longitude + t.bodyRotation), p0 = kep({ ...t, _dl: 0 }, nuNow(t)).v, lonO = Math.atan2(-p0.z, p0.x);
+  t._dl = (inertial - lonO) * 180 / Math.PI;
+  const pts = []; let prev = null;
+  for (let k = 0; k <= 360; k++) { const q = kep(t, k / 360 * 2 * Math.PI); const ok = q.r > R; if (prev && ok) pts.push(prev, q.v); prev = ok ? q.v : null; }
+  orbit.geometry.dispose(); orbit.geometry = new THREE.BufferGeometry().setFromPoints(pts); orbit.visible = bO.classList.contains('on');
+}
+
+/* ---- datos ---- */
+const trailPts = []; let lastKey = '', follow = false, lastShip = null;
+function setTrail() { trailGeo.setFromPoints(trailPts); }
+function addTrail(lat, lon, alt) { const q = ll(lat, lon, alt / 1000), l = trailPts[trailPts.length - 1]; if (!l || l.distanceTo(q) > 1.5) { trailPts.push(q); setTrail(); } }
+function apply(t) {
+  if (!t || t.latitude === undefined) return;
+  const key = t.vessel + '|' + (t.missionTime < (apply.mt || 0) ? 'r' : ''); apply.mt = t.missionTime;
+  if (key !== lastKey && lastKey !== '' && key.endsWith('r')) { trailPts.length = 0; setTrail(); } lastKey = key;
+  $('nom').textContent = (t.vessel || 'NAVE').toUpperCase();
+  $('alt').textContent = (t.altitude / 1000).toFixed(1) + ' km'; $('vel').textContent = Math.round(t.speed) + ' m/s';
+  $('ap').textContent = (t.apoapsis / 1000).toFixed(1) + ' km'; $('pe').textContent = (t.periapsis / 1000).toFixed(1) + ' km';
+  $('lat').textContent = t.latitude.toFixed(3) + '°'; $('lon').textContent = t.longitude.toFixed(3) + '°';
+  if (t.bodyRotation !== undefined) planet.rotation.y = rad(t.bodyRotation);   // lon inercial = lon + bodyRotation, y = norte, giro hacia el este
+  ship.position.copy(ll(t.latitude, t.longitude, t.altitude / 1000)); drop.geometry.setFromPoints([ship.position.clone(), ll(t.latitude, t.longitude, 0)]); addTrail(t.latitude, t.longitude, t.altitude);
+  drawOrbit(t); lastShip = true;
+}
+async function loadHistory() {
+  try { const h = await (await fetch(BASE + '/history', { cache: 'no-store' })).json();
+    if (h.length && h[0].latitude !== undefined) { trailPts.length = 0; h.forEach(p => trailPts.push(ll(p.latitude, p.longitude, p.altitude / 1000))); setTrail(); } } catch (e) {}
+}
+function startLocal() {
+  const tick = () => fetch(BASE + '/', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; return r.json(); }).then(apply).catch(() => { $('nom').textContent = 'SIN SEÑAL'; });
+  loadHistory().then(() => { tick(); setInterval(tick, 500); });
+}
+async function startFirebase() {
+  const CDN = 'https://www.gstatic.com/firebasejs/12.3.0/';
+  const [{ initializeApp }, D] = await Promise.all([import(CDN + 'firebase-app.js'), import(CDN + 'firebase-database.js')]);
+  const app = initializeApp({ apiKey: 'AIzaSyAiLw2zwfsjdMP-IlEoE5JugyFvmaQLFC0', projectId: 'halcon-space-348e7', databaseURL: 'https://halcon-space-348e7-default-rtdb.firebaseio.com' });
+  D.onValue(D.ref(D.getDatabase(app), 'telemetria/en_vivo'), s => apply(s.val()), e => console.warn('Firebase', e));
+}
+function startDemo() {   // ?demo=1: ascenso inventado hacia órbita ecuatorial de 200 km, para probar el dibujo sin KSP
+  const a = (R + 200) * 1000, e = 0.0, T = 2 * Math.PI * Math.sqrt(a ** 3 / GM); let ut = 1e6;
+  const f = () => { const m = (Date.now() / 1000 * 40) % (T * 1.2), ph = Math.min(1, m / T);
+    const alt = 200000 * Math.min(1, m / 600) ** .8, lon = -74.5 + (m / T) * 360 * (1 - 0) * 0.9, rotA = ((ut + m) / ROT_T * 360) % 360;
+    apply({ vessel: 'Falcon 9 demo', latitude: 0.1 + 6 * Math.sin(m / T * 6.28), longitude: ((lon + 180) % 360) - 180, altitude: alt, speed: 2200, apoapsis: 200000, periapsis: 190000, inclination: 6, eccentricity: e, sma: a, lan: 0, argPe: 0,
+      ut: ut + m, epoch: ut + m, meanAnomalyAtEpoch: 0, bodyRotation: 0, missionTime: m }); };
+  setInterval(f, 500); f();
+}
+
+/* ---- interfaz ---- */
+$('bF').onclick = () => { follow = !follow; $('bF').classList.toggle('on', follow); if (follow) ship.getWorldPosition(prevShip); };
+$('bO').onclick = () => { $('bO').classList.toggle('on'); orbit.visible = $('bO').classList.contains('on'); };
+$('bT').onclick = () => { $('bT').classList.toggle('on'); trail.visible = $('bT').classList.contains('on'); };
+const bO = $('bO');
+addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); rn.setSize(innerWidth, innerHeight); });
+let prevShip = new THREE.Vector3();
+(function loop() {
+  requestAnimationFrame(loop);
+  if (follow && lastShip) { const w = ship.getWorldPosition(new THREE.Vector3()); cam.position.add(w.clone().sub(prevShip)); ctl.target.copy(w); prevShip.copy(w); }
+  { const w = ship.getWorldPosition(new THREE.Vector3()), s = Math.max(.35, cam.position.distanceTo(w) / 900), k = 1 + .15 * Math.sin(Date.now() / 250);
+    ship.scale.setScalar(s * k); ring.quaternion.copy(cam.quaternion); }
+  ctl.update(); rn.render(scene, cam);
+})();
+if (DEMO) startDemo(); else if (REMOTE) startFirebase(); else startLocal();
+</script></body></html>

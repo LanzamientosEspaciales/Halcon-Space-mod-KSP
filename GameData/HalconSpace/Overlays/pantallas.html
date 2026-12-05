@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Pantallas</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Pantallas a pantalla completa: iniciando directo, finalizando directo y sin señal. Una sola fuente de navegador (1920×1080) encima de todo en OBS;
+     cuál se ve lo elige controlador.html (pestaña Pantallas). Sin pantalla elegida queda transparente, y si se pierde la señal de KSP sale "sin señal" sola. */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;font-family:'IBM Plex Sans',sans-serif;color:#F2F2F0;
+    background:radial-gradient(ellipse at 50% 40%,#16161a 0%,#0A0A0A 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;opacity:0;pointer-events:none;transition:opacity .6s}
+  #stage.on{opacity:1}
+  #logo{position:absolute;left:64px;top:52px;width:196px}
+  .lab{font:500 20px 'IBM Plex Mono',monospace;letter-spacing:.3em;color:#A6A6AE;text-transform:uppercase}
+  #titulo{font:700 110px/1.05 Archivo,sans-serif;font-stretch:125%;letter-spacing:.02em;text-transform:uppercase;max-width:1640px;margin-top:24px}
+  #sub{font:500 34px 'IBM Plex Sans',sans-serif;color:#A6A6AE;margin-top:28px;max-width:1400px}
+  #sub:empty{display:none}
+  #cuenta{margin-top:56px;font:600 64px 'IBM Plex Mono',monospace;font-variant-numeric:tabular-nums;color:#F2F2F0}
+  #cuenta:empty{display:none}
+  .senal #titulo{color:#F5B83D}
+  .senal #dot{display:block}
+  #dot{display:none;width:28px;height:28px;border-radius:50%;background:#F5B83D;animation:p 1.2s infinite}
+  @keyframes p{50%{opacity:.2}}
+  #barra{position:absolute;left:0;right:0;bottom:0;height:6px;background:#E8313A}
+</style></head><body>
+<div id="stage">
+  <img id="logo" src="assets/halcon-horizontal-blanco.svg" alt="Halcon Space">
+  <div id="dot"></div>
+  <div class="lab" id="mision"></div>
+  <div id="titulo"></div>
+  <div id="sub"></div>
+  <div id="cuenta"></div>
+  <div id="barra"></div>
+</div>
+<script src="comun.js"></script>
+<script>
+Halcon.fit('stage');
+const $ = id => document.getElementById(id), set = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+const TXT = {   // título y subtítulo por defecto de cada pantalla (se cambian en el controlador)
+  inicio: ['El directo comienza en breve', 'Gracias por esperar'],
+  fin: ['Gracias por acompañarnos', 'Fin del directo'],
+  senal: ['Sin señal', 'Estamos recuperando la conexión con el cohete']
+};
+function tick() {
+  const c = Halcon.cfg, a = (Halcon.t && Halcon.t.autopilot) || {};
+  // pantalla elegida a mano; 'off' = ninguna aunque no haya señal; sin elegir: solo sin señal, y solo si el aviso automático no está apagado
+  let s = c.pantalla === 'off' ? '' : c.pantalla || (c.senalAuto !== false && !Halcon.senal() ? 'senal' : '');
+  if (!TXT[s]) s = '';
+  $('stage').classList.toggle('on', !!s);
+  document.body.classList.toggle('senal', s === 'senal');
+  if (!s) return;
+  set('mision', (a.mission || c.nombreMision || '').toUpperCase());
+  set('titulo', c[s + 'Titulo'] || TXT[s][0]);
+  set('sub', c[s + 'Sub'] !== undefined && c[s + 'Sub'] !== '' ? c[s + 'Sub'] : TXT[s][1]);
+  const k = Halcon.cuenta();
+  set('cuenta', s === 'inicio' && k.hay && c.inicioCuenta !== false ? k.texto : '');
+}
+tick(); setInterval(tick, 500);
+</script></body></html>

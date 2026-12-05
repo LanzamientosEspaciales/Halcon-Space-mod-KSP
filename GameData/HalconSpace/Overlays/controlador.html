@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Control misión</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Formato de panel con barra lateral y pestañas. Todo se guarda en /config (el mod, puerto 8085) y los overlays lo leen cada segundo. */
+  :root{--bg:#09090b;--side:#121214;--panel:#18181b;--line:#27272a;--ok:#10b981;--bad:#ef4444;--warn:#f59e0b;--acc:#E8313A;--txt:#f4f4f5;--mut:#a1a1aa}
+  *{box-sizing:border-box;border-radius:0}
+  body{margin:0;height:100vh;display:flex;background:var(--bg);color:var(--txt);font:14px Inter,system-ui,sans-serif;overflow:hidden}
+  aside{width:250px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;flex-shrink:0}
+  aside h1{font-size:19px;font-weight:800;margin:0;padding:20px;border-bottom:1px solid var(--line)}
+  nav{flex:1;padding:12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+  nav small{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#71717a;padding:12px 12px 4px}
+  .tabbtn{text-align:left;padding:10px 12px;background:none;border:0;color:var(--mut);font:700 14px Inter;cursor:pointer}
+  .tabbtn:hover{color:#fff;background:var(--panel)}.tabbtn.on{color:#fff;background:var(--line)}
+  #st{padding:14px;text-align:center;font:10px monospace;color:#71717a;border-top:1px solid var(--line)}#st.err{color:var(--warn)}
+  main{flex:1;overflow-y:auto;padding:32px}
+  .tab{display:none;max-width:1100px;margin:0 auto}.tab.on{display:block}
+  h2{font-size:24px;font-weight:800;margin:0 0 24px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:24px;margin-bottom:24px}
+  .block{background:var(--panel);border:1px solid var(--line);padding:24px}
+  h3{font-size:17px;font-weight:800;margin:0 0 20px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+  .lbl{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);margin:0 0 6px}
+  input,select{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:10px 12px;font:600 14px Inter;margin-bottom:14px}
+  input:focus,select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  button.b{background:var(--panel);border:1px solid var(--line);color:var(--txt);padding:10px 14px;font:700 12px Inter;text-transform:uppercase;cursor:pointer}
+  button.b:hover{background:var(--line)}
+  .b.pri{background:var(--acc);border-color:var(--acc);color:#fff}.b.pri:hover{filter:brightness(1.1)}
+  .b.bad{background:rgba(239,68,68,.1);border-color:var(--bad);color:var(--bad)}.b.warn{background:rgba(245,158,11,.1);border-color:var(--warn);color:var(--warn)}
+  .b.sel{background:var(--ok);border-color:var(--ok);color:#fff}
+  .sw{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;background:none;border:1px solid var(--line);color:var(--mut);font:700 12px Inter;text-transform:uppercase;cursor:pointer;text-align:left}
+  .sw i{width:30px;height:16px;background:var(--line);position:relative;flex-shrink:0;transition:.2s}
+  .sw i::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;background:#fff;transition:.2s}
+  .sw.on{color:var(--txt);border-color:var(--ok);background:rgba(16,185,129,.05)}.sw.on i{background:var(--ok)}.sw.on i::after{transform:translateX(14px)}
+  .sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+  .b[data-n]::before{content:attr(data-n);margin-right:8px;padding:1px 6px;background:var(--acc);color:#fff;font-size:11px}   /* su lugar en el bucle de cámaras */
+  .eligiendo .b{border-style:dashed;border-color:var(--acc)}
+  .big{font:700 40px monospace;text-align:center;padding:16px;background:var(--bg);border:1px solid var(--line);margin-bottom:16px;font-variant-numeric:tabular-nums}
+  .big.hold{color:var(--warn)}
+  p.h{color:var(--mut);margin:0 0 16px;line-height:1.5}
+  a.lnk{display:block;color:var(--acc);font-weight:600;margin:6px 0;text-decoration:none}a.lnk:hover{text-decoration:underline}
+  [hidden]{display:none!important}
+  .pre{white-space:pre-line}
+  summary{cursor:pointer;color:var(--mut);font-weight:700;margin-bottom:10px}
+  /* celular (el controlador abierto con la IP local): las pestañas arriba, una columna; los enlaces a los overlays están en /overlays/ */
+  @media (max-width:760px){
+    body{flex-direction:column;height:auto;overflow:visible}
+    aside{width:auto;border-right:0;border-bottom:1px solid var(--line)}
+    aside h1{padding:14px 16px}
+    nav{flex-direction:row;flex-wrap:wrap;padding:8px;overflow:visible}
+    nav small,nav a.lnk{display:none}
+    main{padding:16px;overflow:visible}
+    .grid{grid-template-columns:1fr}
+    .block{padding:16px}
+  }
+</style></head><body>
+<aside>
+  <h1>CONTROL MISIÓN</h1>
+  <nav>
+    <small>Módulos</small>
+    <button class="tabbtn on" data-t="cuenta">Cuenta T-</button>
+    <button class="tabbtn" data-t="piloto">Piloto automático</button>
+    <button class="tabbtn" data-t="camaras">Cámaras</button>
+    <button class="tabbtn" data-t="pantallas">Pantallas</button>
+    <button class="tabbtn" data-t="overlay">Overlay de telemetría</button>
+    <button class="tabbtn" data-t="spacex">Estilo SpaceX (Falcon 9)</button>
+    <button class="tabbtn" data-t="kalypso">Satélites KALYPSO</button>
+    <button class="tabbtn" data-t="planes">Planes de vuelo</button>
+    <small>Enlaces</small>
+    <a class="lnk" style="padding:0 12px" href="telemetria-directo.html" target="_blank">telemetria-directo</a>
+    <a class="lnk" style="padding:0 12px" href="mapa-3d.html" target="_blank">mapa-3d</a>
+    <a class="lnk" style="padding:0 12px" href="cuenta-t.html" target="_blank">cuenta-t</a>
+    <a class="lnk" style="padding:0 12px" href="pantallas.html" target="_blank">pantallas</a>
+    <a class="lnk" style="padding:0 12px" href="dashboard.html" target="_blank">dashboard</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-telemetria.html" target="_blank">spacex · según el controlador</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-telemetria.html?vista=cuenta" target="_blank">spacex · cuenta</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-telemetria.html?vista=lanzamiento" target="_blank">spacex · lanzamiento</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-telemetria.html?vista=etapas" target="_blank">spacex · etapas</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-telemetria.html?vista=orbita" target="_blank">spacex · órbita</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-pantallas.html" target="_blank">spacex-pantallas</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-video-vertical.html" target="_blank">spacex · video y vertical</a>
+    <a class="lnk" style="padding:0 12px" href="spacex-estrellas.html" target="_blank">spacex · estrellas</a>
+  </nav>
+  <div id="st">Conectando…</div>
+</aside>
+<main>
+
+<section class="tab on" id="cuenta">
+  <h2>CUENTA T-</h2>
+  <div class="grid">
+    <div class="block">
+      <h3>CONFIGURACIÓN T-0</h3>
+      <p class="h">Si no pones fecha, se usa la hora de la misión elegida en el juego.</p>
+      <div class="row"><div><span class="lbl">Letra (T, L, X…)</span><input id="letra" maxlength="2" placeholder="T" style="text-align:center;text-transform:uppercase"></div>
+      <div style="flex:3"><span class="lbl">Fecha y hora de T-0 (tu hora local)</span><input type="datetime-local" step="1" id="t0"></div></div>
+      <div class="row"><button class="b pri" onclick="setT0()">Actualizar T-0</button><button class="b" onclick="clearT0()">Usar la del juego</button></div>
+    </div>
+    <div class="block">
+      <h3>RELOJ</h3>
+      <div class="big" id="live">T- --:--:--</div>
+      <div class="row" style="margin-bottom:8px"><button class="b bad" onclick="hold()">Iniciar hold</button><button class="b sel" onclick="resume()">Resumir reloj</button></div>
+      <div class="row"><button class="b" onclick="slip(60)">Retrasar 1 min</button><button class="b" onclick="slip(600)">Retrasar 10 min</button><button class="b" onclick="slip(-60)">Adelantar 1 min</button></div>
+    </div>
+  </div>
+  <div class="block" style="margin-bottom:24px">
+    <h3>PANTALLA DE TELEMETRÍA</h3>
+    <p class="h">Qué pantalla muestra <b>telemetria-directo.html</b>: T- antes del despegue, costa cuando la nave va sin motores (entre quemas) y completa el resto. Automática lo decide sola.
+      También elige la vista de <b>spacex-telemetria.html</b> abierto sin <b>?vista=</b> (ver Estilo SpaceX).</p>
+    <div class="row" id="ebtns"></div>
+  </div>
+  <div class="block" style="margin-bottom:24px">
+    <h3>SINCRONIZAR CON FIREBASE</h3>
+    <p class="h">T-0, HOLD y la encuesta GO / NO GO quedan iguales aquí y en la web de administración, en los dos sentidos. Sigue el lanzamiento que elijas aquí o la misión que elijas en el piloto automático del juego (lo último que cambies). El interruptor viene encendido: apágalo para probar sin tocar Firebase.</p>
+    <div class="row" style="margin-bottom:12px"><select id="fbId" style="flex:1;padding:10px;background:var(--panel,#14161c);color:inherit;border:1px solid #2a2f3a;border-radius:8px;font:inherit"><option value="">Cargando lanzamientos…</option></select></div>
+    <div class="sws"><button class="sw" data-k="fbSync"><span>Sincronizar con Firebase</span><i></i></button></div>
+    <p class="h" id="fbst" style="margin-top:8px"></p>
+  </div>
+  <div class="block" style="margin-bottom:24px">
+    <h3>TELEMETRÍA AL SERVIDOR</h3>
+    <p class="h">Sube la telemetría a Firebase (telemetria/en_vivo) para los overlays en internet. Arranca apagado cada vez que abres KSP.</p>
+    <div class="sws"><button class="sw" id="cloud" onclick="cloudToggle()"><span>Enviar telemetría al servidor</span><i></i></button></div>
+    <p class="h" id="cloudst" style="margin-top:8px"></p>
+  </div>
+  <div class="block" style="margin-bottom:24px">
+    <h3>ENCUESTA GO / NO GO</h3>
+    <p class="h">Aparece en la pantalla T-. Toca una estación para cambiar su estado: espera → GO → NO GO.</p>
+    <div class="sws" style="margin-bottom:14px"><button class="sw" data-k="pollOn"><span>Mostrar encuesta</span><i></i></button></div>
+    <div class="sws" id="poll"></div>
+  </div>
+  <div class="block">
+    <h3>OVERLAY CUENTA-T</h3>
+    <div class="sws"><button class="sw" data-k="cuentaProp"><span>Falcon 9 con propelente</span><i></i></button><button class="sw on" data-k="cuentaLogo"><span>Logo</span><i></i></button></div>
+  </div>
+</section>
+
+<section class="tab" id="piloto">
+  <h2>PILOTO AUTOMÁTICO</h2>
+  <p class="h">La misma ventana del piloto automático que se abre en el juego (F9): cada botón hace lo mismo que allá, y lo que cambia en uno se ve en el otro.</p>
+  <p class="h" id="pilAviso">Consultando a KSP…</p>
+  <div class="grid" id="pilGrid" hidden>
+    <div class="block">
+      <h3>MISIÓN Y PERFIL</h3>
+      <div class="row" id="pilMisionFila"><select id="pilMision"></select><button class="b" style="flex:0 0 auto;margin-bottom:14px" id="pilCargar" onclick="pil('cargar')">Recargar</button></div>
+      <p class="h pre" id="pilMisionInfo"></p>
+      <div class="row">
+        <div><span class="lbl">Apogeo (km)</span><input id="pilApo" maxlength="12" inputmode="decimal"></div>
+        <div><span class="lbl">Perigeo (km)</span><input id="pilPer" maxlength="12" inputmode="decimal"></div>
+        <div><span class="lbl">Inclinación (°)</span><input id="pilInc" maxlength="12" inputmode="decimal"></div>
+      </div>
+      <button class="b" id="pilCalcular" onclick="pil('calcular')">Calcular plan</button>
+      <p class="h pre" id="pilPlan" style="margin:12px 0 0"></p>
+    </div>
+    <div class="block">
+      <h3>DESPEGUE</h3>
+      <div class="big" id="pilEstado" style="font-size:26px">—</div>
+      <p class="h pre" id="pilDetalle"></p>
+      <p class="h" id="pilArmado"></p>
+      <div class="row" style="margin-bottom:8px">
+        <button class="b pri" id="pilArmar" onclick="pil('armar')">Control automático (despegar en el T-0)</button>
+        <button class="b bad" id="pilDesarmar" onclick="pil('desarmar')">Desarmar</button>
+      </div>
+      <p class="h" id="pilArmMsg"></p>
+      <div class="row">
+        <button class="b warn" id="pilDespegar" onclick="pil('despegar', '¿Despegar ya?')">Despegar ya</button>
+        <button class="b bad" id="pilCancelar" onclick="pil('cancelar', '¿Cancelar el piloto automático y devolver el control?')">Cancelar (devolver control)</button>
+      </div>
+    </div>
+    <div class="block">
+      <h3>OPCIONES</h3>
+      <div class="sws" style="margin-bottom:12px">
+        <button class="sw" id="pilTelemetria" onclick="pil('telemetria')"><span>Telemetría</span><i></i></button>
+        <button class="sw" id="pilNube" onclick="pil('nube')"><span>Enviar telemetría al servidor</span><i></i></button>
+        <button class="sw" id="pilWarp" onclick="pil('warp')"><span>Acelerar tiempo en las esperas</span><i></i></button>
+      </div>
+      <p class="h" id="pilNubeEstado"></p>
+      <button class="b" onclick="pil('ajustes')">Recargar ajustes</button>
+      <p class="h pre" id="pilAjustes" style="margin:12px 0 0"></p>
+    </div>
+  </div>
+  <div class="block">
+    <h3>SERVIDOR WEB</h3>
+    <p class="h"><b>localhost</b>: solo esta PC. <b>IP local</b>: también los dispositivos de tu red (celular, otra PC); Windows puede preguntar si KSP puede usar la red.
+      <b>IP pública</b>: desde internet, y además hay que reenviar el puerto en el router. En esta PC (OBS) seguí usando localhost.
+      Desde otro dispositivo los overlays se ven sin clave, pero para manejar algo el controlador tiene que abrirse con el enlace que lleva la clave.</p>
+    <div class="row" id="srvDir"><button class="b" data-v="localhost">localhost</button><button class="b" data-v="local">IP local</button><button class="b" data-v="publica">IP pública</button></div>
+    <div class="row" style="margin-top:14px"><div><span class="lbl">Puerto</span><input id="srvPuerto" type="number" min="1024" max="65535"></div><button class="b" style="flex:0 0 auto;align-self:flex-end;margin-bottom:14px" onclick="srvCambiar(null, $('srvPuerto').value)">Cambiar puerto</button></div>
+    <span class="lbl">Overlays</span><input id="srvOverlays" readonly onclick="this.select()">
+    <details id="srvClave" hidden><summary>Enlace del controlador para otro dispositivo (lleva la clave)</summary><input id="srvControlador" readonly onclick="this.select()"></details>
+    <p class="h" id="srvEstado" style="margin:0"></p>
+  </div>
+</section>
+
+<section class="tab" id="camaras">
+  <h2>CÁMARAS</h2>
+  <p class="h">Todas las cámaras de HullCam que el juego puede mostrar ahora: las de la nave activa y las de naves cerca, como la cámara remota de la plataforma.
+    Tocá una y el juego salta directo a esa, sin pasar por las demás. Son solo los nombres, sin imagen, para no gastar recursos.</p>
+  <div class="block" style="margin-bottom:24px">
+    <h3>BUCLE DE CÁMARAS</h3>
+    <p class="h">Para que las cámaras pasen solas, una tras otra. Prendé "Elegir cámaras" y tocá abajo las del bucle, en el orden en que van (la vista normal también
+      puede ir); tocar una elegida la saca. Poné los segundos de cada una e iniciá el bucle. Lo lleva esta página: tiene que quedar abierta, aunque sea atrás de otras
+      ventanas (en el celular, con la pantalla prendida).</p>
+    <div class="sws"><button class="sw" id="bucSw" onclick="bucElegir()">Elegir cámaras <i></i></button></div>
+    <div class="row" style="margin-top:14px"><div><span class="lbl">Segundos en cada cámara</span><input id="bucSeg" type="number" min="2" value="10"></div><button class="b pri" id="bucBoton" style="flex:0 0 auto;align-self:flex-end;margin-bottom:14px" onclick="bucMarcha()">Iniciar bucle</button></div>
+    <p class="h" id="bucEstado" style="margin:0"></p>
+  </div>
+  <div class="block" id="camBloque">
+    <div id="camLista"></div>
+    <p class="h" id="camAviso" style="margin:16px 0 0"></p>
+  </div>
+</section>
+
+<section class="tab" id="pantallas">
+  <h2>PANTALLAS</h2>
+  <div class="block" style="margin-bottom:24px">
+    <h3>PANTALLA EN EL AIRE</h3>
+    <p class="h">Se ve en <b>pantallas.html</b> o en <b>spacex-pantallas.html</b> (una fuente de navegador encima de todo). "Automática" = transparente, y si KSP deja de mandar datos aparece sola "Sin señal".</p>
+    <div class="row" id="pbtns"></div>
+    <div class="sws" style="margin-top:16px"><button class="sw on" data-k="senalAuto"><span>Sin señal automática</span><i></i></button><button class="sw on" data-k="inicioCuenta"><span>Cuenta T- en "Iniciando"</span><i></i></button></div>
+  </div>
+  <div class="grid">
+    <div class="block"><h3>INICIANDO DIRECTO</h3><span class="lbl">Título</span><input data-k="inicioTitulo" placeholder="El directo comienza en breve"><span class="lbl">Subtítulo</span><input data-k="inicioSub" placeholder="Gracias por esperar"></div>
+    <div class="block"><h3>FINALIZANDO DIRECTO</h3><span class="lbl">Título</span><input data-k="finTitulo" placeholder="Gracias por acompañarnos"><span class="lbl">Subtítulo</span><input data-k="finSub" placeholder="Fin del directo"></div>
+    <div class="block"><h3>SIN SEÑAL</h3><span class="lbl">Título</span><input data-k="senalTitulo" placeholder="Sin señal"><span class="lbl">Subtítulo</span><input data-k="senalSub" placeholder="Estamos recuperando la conexión con el cohete"></div>
+  </div>
+</section>
+
+<section class="tab" id="overlay">
+  <h2>OVERLAY DE TELEMETRÍA</h2>
+  <div class="block" style="margin-bottom:24px">
+    <h3>NOMBRES</h3>
+    <p class="h">Si eliges una misión en el panel de KSP se usan los de esa misión; si no, estos (y si están vacíos, el nombre de la nave).</p>
+    <div class="row"><div><span class="lbl">Nombre del cohete</span><input data-k="nombreCohete" placeholder="Falcon 9 Block 5" maxlength="60"></div><div><span class="lbl">Nombre de la misión</span><input data-k="nombreMision" placeholder="Return to Flight" maxlength="60"></div></div>
+  </div>
+  <div class="block">
+    <h3>MÓDULOS ACTIVOS</h3>
+    <div class="sws" id="mods"></div>
+    <div class="row" style="margin-top:16px"><button class="b" onclick="all(true)">Mostrar todo</button><button class="b" onclick="all(false)">Ocultar todo</button></div>
+  </div>
+</section>
+
+<section class="tab" id="spacex">
+  <h2>ESTILO SPACEX · FALCON 9</h2>
+  <div class="block">
+    <h3>TELEMETRÍA</h3>
+    <p class="h"><b>spacex-telemetria.html</b> tiene 4 vistas, una fuente de navegador de OBS (1920×1080) por escena, eligiendo la vista al final de la dirección:
+      <b>?vista=cuenta</b> solo la cuenta regresiva, arriba a la izquierda ·
+      <b>?vista=lanzamiento</b> velocidad, altitud, fuerza G y motores, con la línea de tiempo ·
+      <b>?vista=etapas</b> pantalla dividida con dos ventanas transparentes para poner debajo dos fuentes: a la izquierda velocidad y altitud, a la derecha fuerza G y motor de la etapa 2 ·
+      <b>?vista=orbita</b> solo velocidad y altitud.
+      Hasta la separación muestra el cohete entero y después solo la etapa 2.</p>
+    <p class="h">Sin <b>?vista=</b>, la vista la elige <b>Pantalla de telemetría</b> (pestaña Cuenta T-) y cambia con un fundido: T- es la cuenta, Costa la de órbita,
+      Completa y Static Fire la de lanzamiento. Automática muestra la cuenta hasta el STARTUP (T-1 min), la de órbita cuando en vuelo los motores llevan 20 s apagados
+      y la de lanzamiento el resto. Con <b>?vista=</b> queda siempre esa.</p>
+    <p class="h">El reloj usa la pestaña Cuenta T- y la misión, los nombres de Overlay de telemetría. Los carteles (STAGE SEP, SES-1…) salen 8 s cuando pasa cada evento.</p>
+    <div class="sws"><button class="sw" data-k="sxCarteles"><span>Carteles de eventos</span><i></i></button><button class="sw" data-k="sxEs"><span>Textos en castellano</span><i></i></button></div>
+    <p class="h" style="margin:20px 0 12px">Máximo de cada círculo: con ese valor el arco queda lleno. Vacío, el de siempre (8000 km/h, 120 km, 6 G).</p>
+    <div class="row"><div><span class="lbl">Velocidad (km/h)</span><input data-k="sxMaxV" type="number" min="1" placeholder="8000"></div>
+      <div><span class="lbl">Altitud (km)</span><input data-k="sxMaxA" type="number" min="1" placeholder="120"></div>
+      <div><span class="lbl">Fuerza G</span><input data-k="sxMaxG" type="number" min="0.1" step="0.1" placeholder="6"></div></div>
+  </div>
+  <div class="block" style="margin-top:24px">
+    <h3>EVENTOS PROPIOS</h3>
+    <p class="h">Se suman a la línea de tiempo de <b>spacex-telemetria.html</b> y, cuando llega su hora, sale el cartel con el nombre y la descripción, como con los del mod.
+      La hora se cuenta desde el despegue: <b>45:30</b> o <b>1:05:00</b>, y con un menos adelante, antes del despegue (<b>-10:00</b>). Hasta 12 eventos.</p>
+    <div id="evs"></div>
+    <button class="b" onclick="evAdd()">Agregar evento</button>
+  </div>
+  <div class="block" style="margin-top:24px">
+    <h3>VIDEO Y VISTA VERTICAL · ESTRELLAS</h3>
+    <p class="h"><b>spacex-video-vertical.html</b>: marco con el cielo de estrellas y dos ventanas transparentes, para poner debajo dos fuentes en OBS:
+      el video a la izquierda (x 56, y 150, 1344×756, 16:9) y la vista vertical en vivo a la derecha (x 1440, y 150, 425×756, 9:16), con el cartel EN VIVO.
+      Arriba, el logo.</p>
+    <p class="h"><b>spacex-estrellas.html</b>: pantalla en bucle con la Vía Láctea corriéndose despacio y el logo en el medio, para el arranque, una pausa o el cierre.
+      Con <b>?logo=assets/archivo.png</b> al final de la dirección muestra otra imagen de la carpeta Overlays en lugar del logo.</p>
+  </div>
+</section>
+
+<section class="tab" id="kalypso">
+  <h2>SATÉLITES KALYPSO</h2>
+  <div class="grid">
+    <div class="block">
+      <h3>SEPARACIÓN</h3>
+      <p class="h">Suelta todos los satélites que sigan en el dispensador, como su etapa: cada uno dispara su desacople y el dispensador los abre en abanico.
+        La nave del dispensador tiene que estar cerca de la nave activa (cargada en KSP) y sin la cofia.</p>
+      <button class="b pri" onclick="ordenKalypso('separar', 'sepst', '¿Separar todos los satélites del dispensador?')">Separar satélites</button>
+      <p class="h" id="sepst" style="margin:12px 0 0"></p>
+    </div>
+    <div class="block">
+      <h3>ALAS SOLARES</h3>
+      <p class="h">Todos los satélites ya sueltos del dispensador reciben la orden a la vez, y cada uno empieza a desplegar sus alas con su propia demora al azar de hasta 13 s
+        (KalypsoAlasDemora en ajustes.txt); cada ala tarda 9 s en abrirse. Si alguno tiene otro a menos de 1,5 m, espera a tener lugar. Sin esta orden, se despliegan solas 1 minuto después de soltarlos.</p>
+      <button class="b pri" onclick="ordenKalypso('alas', 'alasst')">Desplegar alas</button>
+      <p class="h" id="alasst" style="margin:12px 0 0"></p>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="planes">
+  <h2>PLANES DE VUELO</h2>
+  <div class="block" style="margin-bottom:24px">
+    <h3>GUARDAR EL ÚLTIMO LANZAMIENTO</h3>
+    <p class="h">Guarda la línea de tiempo del lanzamiento que hizo el piloto automático: cada evento con la hora a la que pasó (MAX-Q, MECO, separación, quemas, cofia,
+      separación y paneles de los KALYPSO), la órbita y los eventos propios de Estilo SpaceX. Guardalo cuando termine, antes de cargar otra nave
+      o lanzar otro cohete, que ahí se borra. Con el mismo nombre se reemplaza.</p>
+    <p class="h" id="vuelo">Consultando a KSP…</p>
+    <div class="row"><input id="planNombre" maxlength="60" placeholder="Nombre del plan"><button class="b pri" style="flex:0 0 auto;margin-bottom:14px" onclick="planGuardar()">Guardar plan de vuelo</button></div>
+    <p class="h" id="planst" style="margin:0"></p>
+  </div>
+  <div class="block">
+    <h3>USAR UN PLAN</h3>
+    <p class="h">Para los lanzamientos con el mismo perfil (misma altura e inclinación, como los KALYPSO de una misma capa): en la plataforma, la línea de tiempo de los
+      overlays muestra las horas de ese vuelo en vez de las que calcula el simulador, y sus eventos propios reemplazan a los de Estilo SpaceX. En vuelo, cada evento se
+      confirma cuando pasa, como siempre. La órbita la sigue poniendo la misión elegida en el juego: usá el plan de un vuelo a la misma órbita.
+      Los planes son archivos en GameData/HalconSpace/Planes: para borrar uno, borrá su archivo.</p>
+    <div id="planLista"></div>
+    <button class="b" onclick="planUsar(-1)">No usar ningún plan</button>
+  </div>
+</section>
+
+</main>
+<script src="comun.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const OPTS = [   // clave (la misma que data-k del overlay), texto
+  ['grafico', 'Gráfico alt. y vel.'], ['vel', 'Velocidad'], ['alt', 'Altura'], ['reloj', 'Reloj y próx. evento'], ['timeline', 'Timeline'],
+  ['motores', 'Motores'], ['sfPanel', 'Panel Static Fire (empuje, propelente)'], ['sfMotores', 'Motores (Static Fire)'], ['g', 'Fuerza G'], ['comb', 'Combustible'], ['orbita', 'Apogeo / perigeo / inc.'], ['mision', 'Misión y etapa'], ['logo', 'Logo'], ['croma', 'Fondo croma']
+];
+const OFF = ['grafico', 'timeline', 'croma', 'cuentaProp', 'pollOn', 'sxEs'];   // apagados mientras no se diga lo contrario (igual que en los overlays)
+let cfg = {}, tm;
+const on = k => k in cfg ? cfg[k] !== false && cfg[k] !== 0 : !OFF.includes(k);
+const st = (t, err) => { $('st').textContent = t; $('st').className = err ? 'err' : ''; };
+// POST al mod. Desde otro dispositivo hace falta la clave, que viene en el enlace del controlador (?clave=…): sin ella el mod contesta 403.
+// Si el mod contesta un error, sale como texto (throw); si no contesta, como excepción de fetch.
+const CLAVE = new URLSearchParams(location.search).get('clave') || '', QC = CLAVE ? '?clave=' + encodeURIComponent(CLAVE) : '';
+const msg = (e, def) => typeof e === 'string' && e ? e : def;
+async function post(path, body) {
+  const r = await fetch(BASE + path + QC, { method: 'POST', body });
+  if (r.status === 403) { const t = 'Sin permiso: desde otro dispositivo abrí el controlador con el enlace que lleva la clave'; st(t, true); throw t; }
+  if (!r.ok) throw (await r.text()) || 'Error ' + r.status;
+  return r;
+}
+async function save() {
+  try { await post('/config', JSON.stringify(cfg)); st('Guardado ✓'); }
+  catch (e) { st(msg(e, 'No se pudo guardar: ¿está KSP abierto?'), true); }
+}
+const put = (o, now) => { Object.assign(cfg, o); paint(); clearTimeout(tm); tm = setTimeout(() => { tm = null; save(); }, now ? 0 : 400); };
+
+// pestañas
+document.querySelectorAll('.tabbtn').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabbtn,.tab').forEach(e => e.classList.remove('on')); b.classList.add('on'); $(b.dataset.t).classList.add('on');
+});
+// interruptores y cajas de texto sueltos (data-k)
+document.querySelectorAll('.sw[data-k]').forEach(b => b.onclick = () => put({ [b.dataset.k]: !on(b.dataset.k) }, true));
+document.querySelectorAll('input[data-k]').forEach(i => i.oninput = () => put({ [i.dataset.k]: i.value }));
+$('mods').innerHTML = OPTS.map(([k, n]) => `<button class="sw" data-k="${k}"><span>${n}</span><i></i></button>`).join('');
+$('mods').querySelectorAll('.sw').forEach(b => b.onclick = () => put({ [b.dataset.k]: !on(b.dataset.k) }, true));
+function all(v) { const o = {}; OPTS.forEach(([k]) => { if (k !== 'croma') o[k] = v; }); put(o, true); }
+// pantallas
+const PANT = [['', 'Automática'], ['inicio', 'Iniciando'], ['fin', 'Finalizando'], ['senal', 'Sin señal'], ['off', 'Ninguna']];
+$('pbtns').innerHTML = PANT.map(([v, n]) => `<button class="b" data-v="${v}">${n}</button>`).join('');
+$('pbtns').querySelectorAll('button').forEach(b => b.onclick = () => put({ pantalla: b.dataset.v }, true));
+
+// pantalla de telemetría y encuesta
+const ESC = [["", "Automática"], ["cuenta", "T-"], ["costa", "Costa"], ["completa", "Completa"], ["sf", "Static Fire"]];
+$("ebtns").innerHTML = ESC.map(([v, n]) => `<button class="b" data-v="${v}">${n}</button>`).join("");
+$("ebtns").querySelectorAll("button").forEach(b => b.onclick = () => put({ escena: b.dataset.v }, true));
+const STN = ["DIRECTOR DE VUELO", "PROPULSIÓN", "RECUPERACIÓN", "METEOROLOGÍA", "SEGURIDAD DE RANGO", "CLIENTE"], NEXT = { espera: "go", go: "nogo", nogo: "espera" }, PL = { espera: "○ ESPERA", go: "● GO", nogo: "▲ NO GO" };
+function paintPoll() { $("poll").innerHTML = STN.map(n => { const s = (cfg.poll || {})[n] || "espera"; return `<button class="sw ${s === "go" ? "on" : ""}" data-n="${n}" style="${s === "nogo" ? "border-color:var(--bad);color:var(--bad)" : ""}"><span>${n}</span><b>${PL[s]}</b></button>`; }).join(""); $("poll").querySelectorAll("button").forEach(b => b.onclick = () => { const p = Object.assign({}, cfg.poll), s = p[b.dataset.n] || "espera"; p[b.dataset.n] = NEXT[s]; put({ poll: p }, true); }); }
+
+// T-0: hold congela lo que falta; resumir arranca otra vez desde ahí
+const pad = n => String(n).padStart(2, '0');
+const toLocal = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+function setT0() { const ms = Date.parse($('t0').value); if (!isFinite(ms)) return st('Pon una fecha y hora', true); put({ t0: new Date(ms).toISOString(), hold: false, letra: $('letra').value.toUpperCase() || 'T' }, true); }
+function clearT0() { put({ t0: '', hold: false }, true); $('t0').value = ''; }
+function hold() { const t = Halcon.t0(); if (t !== null && !cfg.hold) put({ hold: true, holdMs: t - Date.now() }, true); }
+function resume() { if (cfg.hold) put({ t0: new Date(Date.now() + cfg.holdMs).toISOString(), hold: false }, true); }
+function slip(s) { const t = cfg.hold ? null : Halcon.t0(); if (cfg.hold) put({ holdMs: cfg.holdMs + s * 1000 }, true); else if (t !== null) { put({ t0: new Date(t + s * 1000).toISOString() }, true); $('t0').value = toLocal(t + s * 1000); } }
+
+function paint() {
+  document.querySelectorAll('.sw[data-k]').forEach(b => b.classList.toggle('on', on(b.dataset.k)));
+  document.querySelectorAll('#pbtns button').forEach(b => b.classList.toggle('sel', b.dataset.v === (cfg.pantalla || '')));
+  document.querySelectorAll("#ebtns button").forEach(b => b.classList.toggle("sel", b.dataset.v === (cfg.escena || "")));
+  paintPoll(); planPaint();
+}
+setInterval(() => { const k = Halcon.cuenta(); $('live').textContent = k.texto + (k.hold ? '  · HOLD' : ''); $('live').classList.toggle('hold', k.hold); }, 250);
+
+// lanzamientos de Firestore (lectura pública) para elegir cuál sincronizar
+fetch('https://firestore.googleapis.com/v1/projects/halcon-space-348e7/databases/(default)/documents/lanzamientos?pageSize=300').then(r => r.json()).then(j => {
+  const v = f => f && (f.stringValue || f.timestampValue) || '';
+  const L = (j.documents || []).map(d => ({ id: d.name.split('/').pop(), n: v(d.fields.nombre), e: v(d.fields.estado), t: v(d.fields.utcTime) || v(d.fields.fecha) }))
+    .filter(l => l.e === 'programado' || l.e === 'hold' || l.id === cfg.fbId).sort((a, b) => a.t < b.t ? -1 : 1);
+  $('fbId').innerHTML = '<option value="">— elige un lanzamiento —</option>' + L.map(l => '<option value="' + l.id + '">' + l.n + (l.e === 'hold' ? ' [HOLD]' : '') + ' · ' + l.t.slice(0, 16) + '</option>').join('');
+  $('fbId').value = cfg.fbId || ''; fbLoaded = true;
+}).catch(() => { $('fbId').innerHTML = '<option value="">No se pudo leer Firebase</option>'; });
+let fbLoaded = false;
+$('fbId').onchange = () => put({ fbId: $('fbId').value }, true);
+async function fbPoll() { try { const j = await (await fetch(BASE + '/sync', { cache: 'no-store' })).json(); $('fbst').textContent = on('fbSync') ? j.estado : ''; } catch (e) {} }
+// trae los cambios que el mod recibió de Firebase (y los de otra pestaña) sin pisar lo que se está guardando
+setInterval(async () => { fbPoll(); if (tm) return; try { const c = await (await fetch(BASE + '/config', { cache: 'no-store' })).json(); if (JSON.stringify(c) !== JSON.stringify(cfg)) { cfg = c; paint(); if (cfg.t0 && document.activeElement !== $('t0')) $('t0').value = toLocal(Date.parse(cfg.t0)); if (fbLoaded) $('fbId').value = cfg.fbId || ''; } } catch (e) {} }, 1500);
+let cloudOn = false;
+async function cloudPoll() { try { const j = await (await fetch(BASE + '/subir', { cache: 'no-store' })).json(); cloudOn = j.on; $('cloud').classList.toggle('on', j.on); $('cloudst').textContent = j.on ? j.estado : ''; } catch (e) { $('cloudst').textContent = 'KSP no responde'; } }
+async function cloudToggle() { try { await post('/subir', cloudOn ? '0' : '1'); } catch (e) {} cloudPoll(); }
+setInterval(cloudPoll, 1500); cloudPoll();
+// KALYPSO: las órdenes de separar del dispensador y de desplegar las alas (el mod las pasa a los satélites; las alas, cada uno con su demora)
+async function ordenKalypso(q, el, pregunta) {
+  if (pregunta && !confirm(pregunta)) return;
+  try { await post('/kalypso/' + q); $(el).textContent = 'Orden enviada a las ' + new Date().toLocaleTimeString(); }
+  catch (e) { $(el).textContent = msg(e, 'No se pudo: ¿está KSP abierto (y reiniciado con el mod nuevo)?'); }
+}
+
+// planes de vuelo (Planes.cs en el mod): guardar la línea de tiempo del último lanzamiento y elegir cuál usa la plataforma (cfg.plan)
+let planes = [], vuelo = null, planHtml = '';
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+const hora = s => { s = Math.round(s); return (s >= 3600 ? Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + pad(s % 60); };
+async function planPoll() {
+  try {
+    const j = await (await fetch(BASE + '/planes', { cache: 'no-store' })).json();
+    planes = j.planes.sort((a, b) => a.guardado < b.guardado ? 1 : -1); vuelo = j.vuelo;
+    $('vuelo').textContent = vuelo ? 'Último lanzamiento: ' + (vuelo.mision || 'sin misión elegida') + ' · ' + vuelo.eventos + ' eventos confirmados.' : 'Todavía no hay un lanzamiento del piloto automático para guardar.';
+    $('planNombre').placeholder = (vuelo && vuelo.mision) || 'Nombre del plan';
+    planPaint();
+  } catch (e) { $('vuelo').textContent = 'KSP no responde: ¿está abierto (y reiniciado con el mod nuevo)?'; }
+}
+function planPaint() {   // solo si cambió: rehacer los botones en cada consulta se come los clics
+  const h = planes.length ? planes.map((p, i) => {
+    const ev = p.eventos || [], fin = ev.length ? Math.max(...ev.map(e => e.t)) : 0, on = cfg.plan === p.id, n = x => +(+x).toFixed(2);
+    return `<div class="row" style="align-items:center;margin-bottom:10px"><div><b>${esc(p.nombre)}</b><br><span style="color:var(--mut);font-size:12px">${esc(p.mision || 'sin misión')} · ${n(p.apo)} × ${n(p.per)} km, ${n(p.inc)}° · `
+      + `${ev.length} eventos hasta T+${hora(fin)} · ${(p.propios || []).length} propios · guardado el ${new Date(p.guardado).toLocaleString()}</span></div>`
+      + `<button class="b ${on ? 'sel' : ''}" style="flex:0 0 110px" onclick="planUsar(${i})">${on ? 'En uso' : 'Usar'}</button></div>`;
+  }).join('') : '<p class="h">Todavía no hay planes guardados.</p>';
+  if (h !== planHtml) $('planLista').innerHTML = planHtml = h;
+}
+function planUsar(i) { const p = planes[i]; put(p ? { plan: p.id, sxEventos: p.propios || [] } : { plan: '' }, true); if (p) evPaint(cfg.sxEventos); }
+async function planGuardar() {
+  const n = $('planNombre').value.trim() || (vuelo && vuelo.mision) || '';
+  if (!n) return $('planst').textContent = 'Poné un nombre para el plan';
+  if (planes.some(p => p.nombre === n) && !confirm('Ya hay un plan "' + n + '": ¿reemplazarlo?')) return;
+  try { await post('/planes', n); $('planst').textContent = 'Guardado "' + n + '" ✓ ' + new Date().toLocaleTimeString(); planPoll(); }
+  catch (e) { $('planst').textContent = msg(e, 'No se pudo: ¿está KSP abierto (y reiniciado con el mod nuevo)?'); }
+}
+setInterval(planPoll, 3000); planPoll();
+
+// piloto automático: la ventana del juego (GET /piloto, null fuera de vuelo) y sus botones (POST con el nombre del botón: Autopilot.Hacer).
+// Se muestran los mismos botones que en el juego en cada momento.
+let pilOpts = '', pilTm;
+const ver = (id, c) => { $(id).hidden = !c; }, txt = (id, t) => { $(id).textContent = t || ''; };
+async function pil(o, pregunta) {
+  if (pregunta && !confirm(pregunta)) return;
+  try { await post('/piloto', o); setTimeout(pilPoll, 300); }   // el juego lo hace en el cuadro siguiente
+  catch (e) { txt('pilAviso', msg(e, 'KSP no responde')); }
+}
+async function pilPoll() {
+  try { pilPinta(await (await fetch(BASE + '/piloto', { cache: 'no-store' })).json()); }
+  catch (e) { txt('pilAviso', 'KSP no responde: ¿está abierto (y reiniciado con el mod nuevo)?'); }
+}
+function pilPinta(m) {
+  ver('pilGrid', m);
+  txt('pilAviso', m ? '' : 'Fuera de vuelo: la ventana del piloto aparece cuando KSP está en un vuelo (en la plataforma o volando).');
+  if (!m) return;
+  const idle = m.enEspera;
+  // misión (la lista se rehace solo si cambió y no está abierta) y perfil (no se pisa lo que se está escribiendo)
+  ver('pilMisionFila', idle); ver('pilMisionInfo', idle);
+  const o = '<option value="">' + esc(m.mision ? 'Misión: ' + m.mision : 'Misión: elegir…') + '</option>' + (m.misiones || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
+  if (o !== pilOpts && document.activeElement !== $('pilMision')) $('pilMision').innerHTML = pilOpts = o;
+  $('pilCargar').textContent = m.misiones ? 'Recargar' : 'Cargar misiones';
+  txt('pilMisionInfo', [m.misionesCargando ? 'Cargando misiones…' : m.misionesError, m.misionInfo].filter(Boolean).join('\n'));
+  if (!pilTm) [['pilApo', m.apo], ['pilPer', m.per], ['pilInc', m.inc]].forEach(([id, v]) => { if (document.activeElement !== $(id)) $(id).value = v; });
+  ver('pilCalcular', idle); txt('pilPlan', idle ? m.plan : '');
+  // despegue
+  txt('pilEstado', m.estado); txt('pilDetalle', m.detalle);
+  txt('pilArmado', idle && m.armado ? m.armadoTexto : ''); ver('pilDesarmar', idle && m.armado);
+  ver('pilArmar', idle && !m.armado); txt('pilArmMsg', idle && !m.armado ? m.armMsg : ''); ver('pilDespegar', idle && !m.armado);
+  ver('pilCancelar', !idle);
+  // opciones
+  $('pilTelemetria').classList.toggle('on', m.telemetria); $('pilNube').classList.toggle('on', m.nube); $('pilWarp').classList.toggle('on', m.warp);
+  txt('pilNubeEstado', m.nube ? m.nubeEstado : ''); txt('pilAjustes', m.ajustes);
+}
+$('pilMision').onchange = () => { const id = $('pilMision').value; $('pilMision').value = ''; $('pilMision').blur(); if (id) pil('mision ' + id); };
+['pilApo', 'pilPer', 'pilInc'].forEach(id => $(id).oninput = () => {   // los tres juntos ("perfil 550 550 53"), 400 ms después de la última tecla
+  clearTimeout(pilTm); pilTm = setTimeout(() => { pilTm = null; pil('perfil ' + ['pilApo', 'pilPer', 'pilInc'].map(i => $(i).value.replace(/\s/g, '')).join(' ')); }, 400);
+});
+setInterval(pilPoll, 1000); pilPoll();
+
+// cámaras de HullCam (GET /camaras: la lista, null fuera de vuelo; POST con el id de una = verla, vacío = la vista normal).
+// Agrupadas por nave; si en una nave se repite el nombre (los KALYPSO en el dispensador), van numeradas en el orden de HullCam.
+// Bucle: las elegidas (sus ids en el orden en que se tocaron; '' = la vista normal) pasan solas, cada tantos segundos.
+let camHtml = '', camUlt = [], bucle = [], bucVa = null, bucOn = false, bucMsg = '', eligiendo = false;
+async function cam(id) {
+  try { await post('/camaras', id); setTimeout(camPoll, 300); }   // el juego cambia en el cuadro siguiente
+  catch (e) { txt('camAviso', msg(e, 'KSP no responde')); }
+}
+function camClick(id) {   // con "Elegir cámaras" prendido, la pone en el bucle o la saca
+  if (!eligiendo) return cam(id);
+  const i = bucle.indexOf(id);
+  if (i < 0) bucle.push(id); else bucle.splice(i, 1);
+  camPinta();
+}
+async function camPoll() {
+  let l;
+  try { l = await (await fetch(BASE + '/camaras', { cache: 'no-store' })).json(); }
+  catch (e) { txt('camAviso', 'KSP no responde: ¿está abierto (y reiniciado con el mod nuevo)?'); return; }
+  txt('camAviso', !l ? 'Fuera de vuelo: las cámaras aparecen cuando KSP está en un vuelo.' : l.length ? '' : 'No hay cámaras de HullCam en la nave activa ni en naves cerca.');
+  camUlt = l || [];
+  // la que ya no está (nave lejos o rota, cámara apagada, fuera de vuelo) sale del bucle: si vuelve, es otra pieza, con otro id
+  bucle = l ? bucle.filter(id => id === '' || l.some(c => c.id === id)) : [];
+  camPinta();
+}
+function camPinta() {
+  const l = camUlt, boton = (id, nombre, activa) => {
+    const n = bucle.indexOf(id) + 1;
+    return `<button class="b${activa ? ' sel' : ''}"${n ? ` data-n="${n}"` : ''} onclick="camClick('${esc(id)}')">${esc(nombre)}</button>`;
+  };
+  const h = boton('', 'Vista normal', !l.some(c => c.activa)) + [...new Set(l.map(c => c.nave))].map(nave => {
+    const de = l.filter(c => c.nave === nave), k = {};
+    return `<span class="lbl" style="margin:20px 0 8px">${esc(nave)}</span><div class="sws">` + de.map(c => {
+      k[c.nombre] = (k[c.nombre] || 0) + 1;
+      return boton(c.id, c.nombre + (de.filter(x => x.nombre === c.nombre).length > 1 ? ' ' + k[c.nombre] : ''), c.activa);
+    }).join('') + '</div>';
+  }).join('');
+  if (h !== camHtml) $('camLista').innerHTML = camHtml = h;
+  $('camBloque').classList.toggle('eligiendo', eligiendo);
+  $('bucSw').classList.toggle('on', eligiendo);
+  $('bucBoton').textContent = bucOn ? 'Detener bucle' : 'Iniciar bucle';
+  $('bucBoton').className = 'b ' + (bucOn ? 'bad' : 'pri');
+  txt('bucEstado', eligiendo ? (bucle.length < 2 ? 'Tocá abajo al menos dos cámaras: la vista normal también cuenta.' : bucle.length + ' cámaras en el bucle.')
+    : bucOn ? 'Bucle en marcha.' : bucMsg);
+}
+// el reloj del bucle corre en un worker: con la pestaña atrás, el navegador frena los setInterval de la página (a uno por minuto, pasados 5)
+let reloj;
+try {
+  reloj = new Worker(URL.createObjectURL(new Blob(['let t; onmessage = e => { clearInterval(t); if (e.data) t = setInterval(() => postMessage(0), e.data); };'], { type: 'text/javascript' })));
+  reloj.onmessage = bucSiguiente;
+} catch (e) { let t; reloj = { postMessage: ms => { clearInterval(t); if (ms) t = setInterval(bucSiguiente, ms); } }; }   // sin worker: setInterval, aunque se frene
+function bucSiguiente() {
+  if (!bucOn) return;
+  if (bucle.length < 2) return bucParar('El bucle se detuvo: quedaron menos de dos de sus cámaras.');
+  cam(bucVa = bucle[(bucle.indexOf(bucVa) + 1) % bucle.length]);   // la que sigue a la última que puso (la primera, si esa ya salió)
+}
+const bucS = () => $('bucSeg').value = Math.max(2, Math.round($('bucSeg').value) || 10);   // los segundos, 2 o más
+function bucMarcha() {
+  bucMsg = '';
+  if (bucOn) return bucParar('');
+  if (bucle.length < 2) { eligiendo = true; return camPinta(); }   // faltan cámaras: el aviso pide elegirlas
+  bucOn = true; eligiendo = false; bucVa = null;
+  bucSiguiente(); reloj.postMessage(bucS() * 1000); camPinta();
+}
+function bucParar(m) { bucOn = false; bucMsg = m; reloj.postMessage(0); camPinta(); }
+function bucElegir() { eligiendo = !eligiendo; bucMsg = ''; camPinta(); }
+$('bucSeg').onchange = () => { const s = bucS(); if (bucOn) reloj.postMessage(s * 1000); };
+setInterval(camPoll, 1000); camPoll();
+
+// servidor web: la dirección que se da (localhost / IP local / IP pública) y el puerto. Con otro puerto la página se muda sola al nuevo.
+let srv;
+function srvPinta() {
+  document.querySelectorAll('#srvDir button').forEach(b => b.classList.toggle('sel', b.dataset.v === srv.direccion));
+  if (document.activeElement !== $('srvPuerto')) $('srvPuerto').value = srv.puerto;
+  $('srvOverlays').value = srv.overlays; $('srvControlador').value = srv.controlador || '';
+  ver('srvClave', srv.controlador && srv.direccion !== 'localhost'); txt('srvEstado', srv.estado);
+}
+async function srvPoll() { try { srv = await (await fetch(BASE + '/servidor' + QC, { cache: 'no-store' })).json(); srvPinta(); } catch (e) {} }
+async function srvCambiar(dir, puerto) {
+  if (!srv) return txt('srvEstado', 'KSP no responde');
+  dir = dir || srv.direccion; puerto = Math.round(+puerto) || srv.puerto;
+  const archivo = location.protocol === 'file:', aca = archivo || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (dir === 'localhost' && !aca && !confirm('Con localhost el mod solo atiende a la PC de KSP: este dispositivo se va a desconectar. ¿Seguir?')) return;
+  try { srv = await (await post('/servidor', dir + ' ' + puerto)).json(); srvPinta(); }
+  catch (e) { return txt('srvEstado', msg(e, 'KSP no responde')); }
+  if (archivo) return puerto !== 8085 && txt('srvEstado', 'Abierto como archivo el controlador sigue buscando el 8085: abrilo desde ' + srv.overlays + 'controlador.html');
+  if (puerto === +location.port) return;
+  const u = new URL(location.href); u.port = puerto;
+  txt('srvEstado', 'Pasando al puerto ' + puerto + '…');
+  setTimeout(async () => {
+    try { await fetch(u.origin + '/servidor', { cache: 'no-store' }); location.href = u.href; }
+    catch (e) { txt('srvEstado', 'No contesta en el puerto ' + puerto + '. Si el mod no lo pudo abrir, sigue en el ' + location.port + '; si entrás desde internet, el router tiene que reenviar el puerto nuevo.'); srvPoll(); }
+  }, 1500);
+}
+document.querySelectorAll('#srvDir button').forEach(b => b.onclick = () => srvCambiar(b.dataset.v, srv && srv.puerto));
+setInterval(srvPoll, 3000); srvPoll();
+
+// eventos propios de spacex-telemetria: hora desde el despegue (45:30, 1:05:00, -10:00), nombre y descripción del cartel; t = la hora en segundos
+// ponytail: hasta 12 porque el mod no acepta configs de más de 4096 caracteres (Telemetry.Config); subir ese límite si hacen falta más
+const seg = h => { const m = /^\s*(?:T\s*)?([+\-−]?)\s*(\d+(?::[0-5]?\d){0,2})\s*$/i.exec(h || ''); return m ? (m[1] && m[1] !== '+' ? -1 : 1) * m[2].split(':').reduce((a, x) => a * 60 + +x, 0) : null; };
+const evLista = () => [...$('evs').children].map(r => { const [h, n, d] = [...r.querySelectorAll('input')].map(x => x.value); return { h, n, d, t: seg(h) }; });
+function evPaint(L) {
+  $('evs').innerHTML = L.map(() => '<div class="row"><input placeholder="Hora (45:30)" style="flex:0 0 130px"><input placeholder="NOMBRE" maxlength="32">'
+    + '<input placeholder="Descripción del cartel (opcional)" maxlength="90" style="flex:2"><button class="b bad" style="flex:0 0 auto;margin-bottom:14px" title="Quitar">✕</button></div>').join('');
+  [...$('evs').children].forEach((r, i) => {
+    const x = r.querySelectorAll('input'), marca = () => x[0].style.borderColor = x[0].value && seg(x[0].value) === null ? 'var(--bad)' : '';
+    ['h', 'n', 'd'].forEach((k, j) => x[j].value = L[i][k] || ''); marca();
+    r.oninput = () => { marca(); put({ sxEventos: evLista() }); };
+    r.querySelector('button').onclick = () => { r.remove(); put({ sxEventos: evLista() }, true); };
+  });
+}
+function evAdd() { const L = evLista(); if (L.length >= 12) return st('Hasta 12 eventos', true); evPaint([...L, {}]); $('evs').lastChild.querySelector('input').focus(); }
+
+fetch(BASE + '/config', { cache: 'no-store' }).then(r => r.json()).then(c => {
+  cfg = c; paint(); st('Conectado'); if (fbLoaded) $('fbId').value = cfg.fbId || ''; evPaint(cfg.sxEventos || []);
+  document.querySelectorAll('input[data-k]').forEach(i => i.value = cfg[i.dataset.k] || '');
+  $('letra').value = cfg.letra || 'T'; if (cfg.t0) $('t0').value = toLocal(Date.parse(cfg.t0));
+}).catch(() => { paint(); st('No se pudo leer: ¿está KSP abierto?', true); });
+</script></body></html>

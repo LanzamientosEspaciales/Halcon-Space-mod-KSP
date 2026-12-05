@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Telemetría Falcon 9 (estilo SpaceX)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;500;600;700&display=swap">
+<style>
+  /* Telemetría estilo SpaceX para los directos de Falcon 9. Una fuente de navegador de 1920×1080 por escena de OBS, cada una con su vista:
+       spacex-telemetria.html?vista=cuenta       solo la cuenta regresiva, arriba a la izquierda
+       spacex-telemetria.html?vista=lanzamiento  velocidad, altitud, fuerza G y motores, línea de tiempo y reloj
+       spacex-telemetria.html?vista=etapas       marco negro con dos ventanas (en OBS, debajo, las dos cámaras): velocidad y altitud a la izquierda,
+                                                 fuerza G y motor de la etapa 2 a la derecha
+       spacex-telemetria.html?vista=orbita       barra chica con la velocidad y la altitud de la etapa 2
+       spacex-telemetria.html                    (sin ?vista) la que se elija en "Pantalla de telemetría" del controlador, con un fundido:
+                                                 T- = cuenta, Costa = órbita, Completa y Static Fire = lanzamiento, Automática = sola
+     Hasta la separación muestra el cohete entero (con los 9 motores de la etapa 1) y después solo la etapa 2, que es la que da datos todo el vuelo.
+     Medidas y letra (Saira) sacadas de capturas de un directo de SpaceX. Los carteles de evento y el idioma se eligen en controlador.html (Estilo SpaceX). */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;overflow:hidden;
+    font-family:'Saira','Arial Narrow',Arial,sans-serif;color:#fff;font-variant-numeric:tabular-nums}
+  #stage svg{position:absolute;left:0;top:0;overflow:visible}
+  .hide{display:none!important}
+  .fx{transition:opacity .6s}.out{opacity:0}
+  .panel{fill:rgba(22,22,24,.84)}
+  .tab{fill:rgba(16,18,19,.84)}
+  /* círculos: el div es el centro; arco de 240° abierto abajo, con una rayita hacia adentro en cada punta */
+  .g{position:absolute;width:0;height:0}
+  .g svg{left:-90px!important;top:-90px!important}
+  .trk{fill:none;stroke:rgba(255,255,255,.28);stroke-width:3}
+  .prg{fill:none;stroke:#fff;stroke-width:3.5}
+  .tk{stroke:rgba(255,255,255,.28);stroke-width:3}.tk.on{stroke:#fff}
+  .g b,.g span,.g i,.dato b,.dato span,.dato i{position:absolute;left:-90px;width:180px;text-align:center;font-style:normal;white-space:nowrap}
+  .g b{top:-42px;font-size:15px;line-height:22px;font-weight:700;color:#c9c9cb;letter-spacing:.02em}
+  .g span{top:-24px;font-size:36px;line-height:48px;font-weight:500}
+  .g i{top:18px;font-size:14px;line-height:22px;font-weight:700;color:#aeaeb0;letter-spacing:.03em}
+  .borde{fill:rgba(0,0,0,.35);stroke:rgba(255,255,255,.26);stroke-width:1.2}
+  .borde2{fill:none;stroke:rgba(255,255,255,.26);stroke-width:1.2}
+  .noz{fill:#3a3a3c;stroke:rgba(255,255,255,.18);stroke-width:1;transition:fill .25s}.noz.on{fill:#fff;stroke:#fff}
+  .brillo{opacity:0;transition:opacity .4s}.brillo.on{opacity:1}
+  /* órbita: número suelto con su nombre arriba y la unidad abajo */
+  .dato{position:absolute;top:988px;width:0;height:0}
+  .dato b{top:-37px;font-size:14px;line-height:20px;font-weight:700;color:#bdbdbf;letter-spacing:.02em}
+  .dato span{top:-25px;font-size:38px;line-height:50px;font-weight:500}
+  .dato i{top:16px;font-size:13px;line-height:20px;font-weight:700;color:#bdbdbf;letter-spacing:.03em}
+  .et{position:absolute;top:1035px;width:0;display:flex;justify-content:center;white-space:nowrap;font-size:16px;line-height:22px;font-weight:700;letter-spacing:.02em}
+  /* línea de tiempo: el centro es "ahora"; los bordes se desvanecen */
+  #tl{-webkit-mask-image:linear-gradient(90deg,transparent 450px,#000 740px,#000 1180px,transparent 1470px);mask-image:linear-gradient(90deg,transparent 450px,#000 740px,#000 1180px,transparent 1470px)}
+  #tlPast{fill:none;stroke:#fff;stroke-width:2.2}
+  #tlFut{fill:none;stroke:rgba(255,255,255,.38);stroke-width:1.6}
+  #tlBajo{fill:none;stroke:rgba(255,255,255,.32);stroke-width:1.6}
+  #tlNow{stroke:#fff;stroke-width:1.8}
+  .ev{fill:#161618;stroke:rgba(255,255,255,.5);stroke-width:1.6}.ev.ok{stroke:#fff}
+  #tlEv text{font-family:'Saira','Arial Narrow',Arial,sans-serif;font-weight:700;font-size:15px;letter-spacing:.02em;fill:#b8b8ba;text-anchor:middle}
+  #tlEv text.ult{fill:#fff}
+  /* reloj y misión, centrados abajo */
+  #reloj{position:absolute;left:0;top:960px;width:1920px;height:56px;display:flex;justify-content:center;align-items:center;gap:13px;white-space:nowrap}
+  #rL{font-size:32px;font-weight:700;color:#a3a3a5}
+  #rD{font-size:48px;line-height:56px;font-weight:500}
+  .hold{display:none;position:absolute;padding:2px 8px;border:2px solid #F5B83D;color:#F5B83D;font-size:15px;line-height:20px;font-weight:700;letter-spacing:.12em;animation:hb 1.4s ease-in-out infinite}
+  @keyframes hb{50%{opacity:.4}}
+  .en-hold .hold{display:block}
+  #reloj .hold{left:1098px;top:14px}
+  #mision{position:absolute;left:0;top:1012px;width:1920px;text-align:center;font-size:15px;line-height:22px;font-weight:700;color:#bdbdbf;letter-spacing:.04em}
+  /* cuenta sola (arriba a la izquierda) */
+  #cuenta{position:absolute;left:0;top:60px}
+  #cL{position:absolute;left:43px;top:13px;font-size:24px;line-height:34px;font-weight:600;color:#a1a5a7}
+  #cD{position:absolute;left:80px;top:9px;font-size:33px;line-height:42px;font-weight:700;letter-spacing:2.8px}
+  #cuenta .hold{left:254px;top:17px}
+  #cM{position:absolute;left:43px;top:67px;font-size:16px;line-height:22px;font-weight:700;color:#c3c7c9;letter-spacing:.04em;white-space:nowrap}
+  /* cartel de evento: entra desde la izquierda y se va a los 8 s */
+  #cartel{position:absolute;left:0;top:60px;opacity:0;transform:translateX(-40px);transition:opacity .5s,transform .5s}
+  #cartel.on{opacity:1;transform:none}
+  #cartelTxt{position:absolute;left:80px;top:0;height:59px;display:flex;align-items:center;white-space:nowrap;font-size:25px}
+  #cT{font-weight:700;margin-right:12px}
+  #cX{font-weight:400}
+</style></head><body>
+<div id="stage">
+  <svg width="0" height="0"><defs>
+    <radialGradient id="halo"><stop offset=".78" stop-opacity="0"/><stop offset=".86" stop-opacity=".3"/><stop offset="1" stop-opacity="0"/></radialGradient>
+    <radialGradient id="brilloG"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".35" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="abajo" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-opacity="0"/><stop offset=".45" stop-opacity=".55"/><stop offset="1" stop-opacity=".82"/></linearGradient>
+    <pattern id="cuad" width="100" height="100" patternUnits="userSpaceOnUse" x="-40" y="-12">
+      <path d="M50 0V100M0 50H100" fill="none" stroke="#fff" stroke-opacity=".045"/><path d="M44 50H56M50 44V56" stroke="#fff" stroke-opacity=".14"/></pattern>
+  </defs></svg>
+
+  <!-- etapas: fondo negro con cuadrícula y dos ventanas transparentes -->
+  <svg id="marco" data-v="etapas" width="1920" height="1080">
+    <path fill-rule="evenodd" fill="#0b0b0c" d="M0 0H1920V1080H0Z M37 178H955V838H37Z M965 178H1883V838H965Z"/>
+    <path fill-rule="evenodd" fill="url(#cuad)" d="M0 0H1920V1080H0Z M37 178H955V838H37Z M965 178H1883V838H965Z"/>
+    <rect x="36" y="177" width="920" height="662" fill="none" stroke="#3b3b3d" stroke-width="2"/>
+    <rect x="964" y="177" width="920" height="662" fill="none" stroke="#3b3b3d" stroke-width="2"/>
+  </svg>
+  <!-- lanzamiento: sombra abajo y los dos paneles con las puntas cortadas -->
+  <svg id="paneles" class="fx" data-v="lanzamiento" width="1920" height="1080">
+    <rect y="860" width="1920" height="220" fill="url(#abajo)"/>
+    <path class="panel" d="M0 901H352Q372 901 386 916L540 1080H0Z"/>
+    <path class="panel" d="M1920 901H1568Q1548 901 1534 916L1380 1080H1920Z"/>
+  </svg>
+  <!-- órbita: barra con las puntas en diagonal y una lengüeta abajo para la misión -->
+  <svg id="barra" class="fx" data-v="orbita" width="1920" height="1080">
+    <path class="panel" d="M597 948H1323Q1331 948 1336 953L1413 1021Q1418 1026 1410 1026H1016L1004 1036Q1000 1040 994 1040H926Q920 1040 916 1036L904 1026H510Q502 1026 507 1021L584 953Q589 948 597 948Z"/>
+  </svg>
+
+  <div class="g fx" id="gA" data-v="lanzamiento etapas"></div><div class="g fx" id="gB" data-v="lanzamiento etapas"></div>
+  <div class="g fx" id="gC" data-v="lanzamiento etapas"></div><div class="g fx" id="gD" data-v="lanzamiento etapas"></div>
+  <div class="et fx" id="et1" data-v="etapas" style="left:236px"></div><div class="et fx" id="et2" data-v="etapas" style="left:1684px"></div>
+  <div class="dato fx" id="oV" data-v="orbita" style="left:660px"><b></b><span></span><i></i></div>
+  <div class="dato fx" id="oA" data-v="orbita" style="left:1256px"><b></b><span></span><i></i></div>
+
+  <svg id="tl" class="fx" data-v="lanzamiento etapas" width="1920" height="1080"><path id="tlBajo"/><path id="tlPast"/><path id="tlFut"/><g id="tlEv"></g><path id="tlNow"/></svg>
+  <div id="reloj" class="fx" data-v="lanzamiento etapas orbita"><span id="rL"></span><span id="rD"></span><em class="hold">HOLD</em></div>
+  <div id="mision" class="fx" data-v="lanzamiento etapas orbita"></div>
+
+  <div id="cuenta" class="fx" data-v="cuenta"><svg><path class="tab" id="cuentaFondo"/></svg><span id="cL"></span><span id="cD"></span><em class="hold">HOLD</em><div id="cM"></div></div>
+  <div id="cartel" data-v="lanzamiento etapas orbita"><svg><path class="tab" id="cartelFondo"/></svg><div id="cartelTxt"><span id="cT"></span><span id="cX"></span></div></div>
+</div>
+<script src="comun.js"></script>
+<script>
+Halcon.fit('stage');
+const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const txt = (el, s) => { if (s !== undefined && el.textContent !== s) el.textContent = s; };
+// vista: la de la dirección (?vista=) queda fija. Sin ella la elige "Pantalla de telemetría" del controlador en cada tick(); Automática =
+// la cuenta hasta el STARTUP (T-1 min), la órbita cuando en vuelo los motores llevan COSTA s apagados y si no, el lanzamiento
+const FIJA = ['cuenta', 'lanzamiento', 'etapas', 'orbita'].find(v => v === (new URLSearchParams(location.search).get('vista') || '').toLowerCase());
+const COSTA = 20;   // s: más que la pausa entre MECO y SES-1 (unos 7 s en SpaceX), para no saltar a la órbita en la separación
+let VISTA = FIJA || null, lastFire = 0;
+const DV = [...document.querySelectorAll('[data-v]')], de = (e, v) => e.dataset.v.split(' ').includes(v);
+DV.forEach(e => e.classList.toggle('hide', !de(e, VISTA)));
+function vista(v) {   // con un fundido (.fx, 0,6 s): lo que se va se apaga y después se oculta; lo que llega aparece apagado y tick() lo prende
+  if (v === VISTA) return;
+  VISTA = v;
+  for (const e of DV) {
+    const fx = e.classList.contains('fx'), va = de(e, v);
+    if (va === !e.classList.contains('hide')) continue;   // ya está como tiene que quedar (o se está yendo y vuelve)
+    if (fx) e.classList.add('out');
+    if (va || !fx) e.classList.toggle('hide', !va);
+    else setTimeout(() => { if (!de(e, VISTA)) e.classList.add('hide'); }, 600);
+  }
+  void document.body.offsetWidth;   // que el navegador vea lo nuevo apagado antes de que tick() lo prenda: si no, no hay fundido
+}
+
+/* ── textos (inglés como en SpaceX, o castellano desde el controlador) ── */
+const TXT = { vel: ['SPEED', 'VELOCIDAD'], alt: ['ALTITUDE', 'ALTITUD'], g: ['G-FORCE', 'FUERZA G'], kmh: ['KM/H', 'KM/H'], km: ['KM', 'KM'], gu: ['G', 'G'], e1: ['STAGE 1', 'ETAPA 1'], e2: ['STAGE 2', 'ETAPA 2'] };
+const NOMBRE = [{ 'DESPEGUE': 'LIFTOFF', 'MAX-Q': 'MAX Q' },{ 'STARTUP': 'ARRANQUE', 'FAIRING': 'COFIA', 'KALYPSO DEPLOY': 'SEPARACIÓN KALYPSO', 'ARRAY DEPLOY': 'DESPLIEGUE PANELES' }];   // el mod los manda en castellano
+const DESC = {   // %v = el cohete
+  'STARTUP': ['Flight computer begins final prelaunch checks', 'La computadora de vuelo empieza los chequeos finales'],
+  'DESPEGUE': ['%v has lifted off', 'Despegó el %v'],
+  'MAX-Q': ['Moment of peak mechanical stress on the rocket', 'Momento de máximo esfuerzo aerodinámico sobre el cohete'],
+  'BOOSTER SEP': ['Side boosters have separated', 'Se separaron los propulsores laterales'],
+  'MECO': ['Main engine cutoff', 'Apagado de los motores de la primera etapa'],
+  'STAGE SEP': ['Stage 1 has separated from stage 2', 'La primera etapa se separó de la segunda'],
+  'SES-1': ['Second stage engine start', 'Encendido del motor de la segunda etapa'],
+  'FAIRING': ['Fairing has been deployed', 'Se separó la cofia'],
+  'KALYPSO DEPLOY': ['KALYPSO satellites have deployed', 'Se separaron los satélites KALYPSO'],
+  'ARRAY DEPLOY': ['KALYPSO solar arrays are deploying', 'Los satélites KALYPSO despliegan sus paneles solares']
+};
+const nombre = (n, es) => NOMBRE[es ? 1 : 0][n] || n;
+const desc = (n, es) => { const d = DESC[n] || (/^SECO-/.test(n) ? ['Second stage engine cutoff', 'Apagado del motor de la segunda etapa'] : /^SES-/.test(n) ? ['Second stage engine restart', 'Reencendido del motor de la segunda etapa'] : null); return d ? d[es ? 1 : 0] : ''; };
+// números: en inglés 5996 y 63.8 (como SpaceX); en castellano 5.996 y 63,8
+const num = (v, d, es) => { if (v == null || !isFinite(v)) return '--'; let [i, f] = Math.abs(v).toFixed(d).split('.'); if (es) i = i.replace(/\B(?=(\d{3})+(?!\d))/g, '.'); return (v < 0 && +Math.abs(v).toFixed(d) ? '-' : '') + i + (f ? (es ? ',' : '.') + f : ''); };
+const kmTxt = (m, es) => m == null ? '--' : num(m / 1000, Math.abs(m) < 99950 ? 1 : 0, es);   // un decimal por debajo de 100 km
+
+/* ── círculos ── */
+const R = 67, SPAN = 240;   // radio y apertura del arco (de las fotos)
+const pt = (f, r) => { const a = (210 - SPAN * f) * Math.PI / 180; return [(r * Math.cos(a)).toFixed(2), (-r * Math.sin(a)).toFixed(2)]; };
+const arcD = f => { const [x0, y0] = pt(0, R), [x1, y1] = pt(f, R); return `M${x0} ${y0}A${R} ${R} 0 ${SPAN * f > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
+const tickD = f => { const [a, b] = pt(f, R + 1.5), [c, d] = pt(f, R - 8); return `M${a} ${b}L${c} ${d}`; };
+// motores: octaweb (centro + 8 alrededor; con 3 se encienden el centro y dos opuestos, como telemetria-directo) o un solo motor (MVac) con su resplandor
+const OCTA = [[0, 0], ...[...Array(8)].map((_, k) => pt((210 - 22.5 - 45 * k) / SPAN, 34))];
+const MOTOR = {
+  octa: `<circle class="borde" r="57"/>` + OCTA.map(([x, y]) => `<circle class="noz" cx="${x}" cy="${y}" r="10.5"/>`).join(''),
+  mvac: `<circle class="borde" r="57"/><circle class="brillo" r="41" fill="url(#brilloG)"/><circle class="borde2" r="41"/><circle class="noz" r="10.5"/>`
+};
+const encendidos = n => n >= 9 ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : n >= 3 ? [0, 1, 5] : n >= 1 ? [0] : [];
+function gauge(id, x, motor) {
+  const el = $(id); el.style.left = x + 'px'; el.style.top = '989px';
+  el.innerHTML = `<svg width="180" height="180" viewBox="-90 -90 180 180"><circle r="84" fill="url(#halo)"/><path class="trk" d="${arcD(1)}"/><path class="prg"/>`
+    + `<path class="tk" d="${tickD(0)}"/><path class="tk" d="${tickD(1)}"/><g class="mot"></g></svg>` + (motor ? '' : '<b></b><span></span><i></i>');
+  const prg = el.querySelector('.prg'), tk = el.querySelectorAll('.tk'), mot = el.querySelector('.mot');
+  let cur = 0, tgt = 0, tipo = '', noz = [], brillo = null;
+  (function loop() {   // el arco va suave hacia el valor nuevo
+    if (cur !== tgt) {
+      cur = Math.abs(tgt - cur) < 1e-3 ? tgt : cur + (tgt - cur) * .2;
+      prg.setAttribute('d', cur > 2e-3 ? arcD(cur) : ''); tk[0].classList.toggle('on', cur > 2e-3); tk[1].classList.toggle('on', cur > .998);
+    }
+    requestAnimationFrame(loop);
+  })();
+  const g = {
+    el,
+    set(f, val, lab, uni) { tgt = clamp(f || 0, 0, 1); if (!motor) { txt(el.querySelector('span'), val); txt(el.querySelector('b'), lab); txt(el.querySelector('i'), uni); } },
+    // m: 'octa' (los 9 de la etapa 1) o 'mvac' (el de la etapa 2); en la vista de lanzamiento cambia en la separación
+    motores(n, m = tipo) {
+      if (m !== tipo) { tipo = m; mot.innerHTML = MOTOR[m]; noz = [...mot.querySelectorAll('.noz')]; brillo = mot.querySelector('.brillo'); }
+      const on = tipo === 'octa' ? encendidos(n) : n > 0 ? [0] : [];
+      noz.forEach((c, i) => c.classList.toggle('on', on.includes(i))); if (brillo) brillo.classList.toggle('on', n > 0);
+    }
+  };
+  if (motor) g.motores(0, motor);
+  return g;
+}
+// fondos de escala: los del controlador (Estilo SpaceX, sxMaxV/A/G) o estos (Kerbin: la etapa 1 separa a unos 5.000-6.000 km/h y 45-60 km)
+const MAX = k => +Halcon.cfg['sxMax' + k] > 0 ? +Halcon.cfg['sxMax' + k] : { V: 8000, A: 120, G: 6 }[k];
+const G = { A: gauge('gA', 154), B: gauge('gB', 319), C: gauge('gC', 1601), D: gauge('gD', 1766, VISTA === 'etapas' ? 'mvac' : 'octa') };
+
+/* ── forma de las cajas de arriba a la izquierda: borde derecho en diagonal con las puntas redondeadas ── */
+const tab = (W, H = 59, S = 60, r = 9) => { const L = Math.hypot(S, H), dx = S / L * r, dy = H / L * r; return `M0 0H${W - r}Q${W} 0 ${W - dx} ${dy}L${W - S + dx} ${H - dy}Q${W - S} ${H} ${W - S - r} ${H}H0Z`; };
+
+/* ── línea de tiempo: 1,5 px por segundo medidos sobre la línea. Arranca recta y entre T+1:50 y T+4:40 se va curvando parejo hasta quedar
+      como un horizonte, como la de SpaceX (medida en capturas de T+0:19, 2:22, 3:35 y 4:43). Al curvarse sube un poco y aparece
+      debajo una segunda curva tenue. ── */
+const PX = 1.5, HW = 560, Y0 = 933, KF = 4.37e-4, SUBE = 8.5, BAJO = 33;   // curva final: y = Y0 - SUBE + KF·dx²
+const OCULTOS = ['MECO', 'SES-1'];   // pegados a STAGE SEP: SpaceX tampoco los pone en la línea (sí salen en el cartel)
+function linea(evs, T, es) {
+  const c = clamp((T - 110) / 170, 0, 1), k = KF * c, y0 = Y0 - SUBE * Math.sqrt(c), yAt = dx => y0 + k * dx * dx, yE = yAt(HW);
+  // la parábola en Béziers cuadráticas exactas: el punto de control está donde se cruzan las tangentes de las puntas
+  $('tlPast').setAttribute('d', `M${960 - HW} ${yE}Q${960 - HW / 2} ${y0} 960 ${y0}`);
+  $('tlFut').setAttribute('d', `M960 ${y0}Q${960 + HW / 2} ${y0} ${960 + HW} ${yE}`);
+  $('tlNow').setAttribute('d', `M960 ${y0 - 7}V${y0 + 7}`);
+  $('tlBajo').setAttribute('d', `M${960 - HW} ${yE + BAJO}Q960 ${2 * y0 - yE + BAJO} ${960 + HW} ${yE + BAJO}`);
+  $('tlBajo').style.opacity = c * c;
+  // de segundos a posición: s = (t - T)·PX es el largo sobre la parábola desde el vértice; dx sale con unas vueltas de Newton
+  const dxDe = s => { let x = s; if (k) for (let i = 0; i < 3; i++) { const q = 2 * k * x, r = Math.hypot(1, q); x -= (x * r / 2 + Math.asinh(q) / (4 * k) - s) / r; } return x; };
+  const l = evs.filter(e => !OCULTOS.includes(e.title)).sort((a, b) => a.t - b.t), iL = Math.max(0, l.findIndex(e => e.title === 'DESPEGUE'));
+  const ult = l.filter(e => e.done && e.t <= T).pop();
+  let h = '';
+  l.forEach((e, i) => {
+    const dx = dxDe((e.t - T) * PX);
+    if (Math.abs(dx) > HW) return;
+    const X = (960 + dx).toFixed(1), Y = yAt(dx).toFixed(1), giro = (Math.atan(2 * k * dx) * 180 / Math.PI).toFixed(1);
+    const arriba = (i - iL) % 2 === 0;   // etiquetas alternadas arriba/abajo (el despegue arriba), giradas como la línea
+    h += `<circle class="ev${e.done ? ' ok' : ''}" cx="${X}" cy="${Y}" r="6"/>` + (e.done ? `<circle cx="${X}" cy="${Y}" r="2.2" fill="#fff"/>` : '')
+      + `<text transform="translate(${X} ${Y}) rotate(${giro})" y="${arriba ? -12.5 : 23.5}"${e === ult ? ' class="ult"' : ''}>${nombre(e.title, es)}</text>`;
+  });
+  $('tlEv').innerHTML = h;
+}
+
+/* ── cartel: el último evento confirmado hace menos de 8 s. Cuenta desde que el mod lo confirmó (MAX-Q se confirma unos segundos
+      después del pico); los que ya estaban al abrir el overlay, desde que pasaron. ── */
+const visto = {}, pend = {}; let listo = false, cartelId = '';
+function cartel(evs, T, es, veh, vivo) {
+  const ahora = Date.now(), tEv = {};
+  evs.forEach(e => tEv[e.title] = e.t);
+  // nuevo lanzamiento o cuenta reiniciada; sin telemetría no se borra nada (si no, al volver la señal se repetirían todos)
+  if (vivo) for (const k in visto) if (!evs.some(e => e.title === k && e.done)) delete visto[k];
+  // los propios (del controlador) se cumplen por la hora: sale el cartel si se los vio pendientes con esa misma hora
+  // (también con el tiempo acelerado), no al agregarlos ya pasados ni mientras se escribe la hora
+  evs.forEach(e => { if (!e.done) pend[e.title] = e.t; else if (!(e.title in visto)) visto[e.title] = listo && (!e.propio || pend[e.title] === e.t) ? ahora : ahora - Math.max(0, T - e.t) * 1000; });
+  // varios a la vez (por ejemplo al saltar el tiempo): el más reciente del vuelo
+  const k = Halcon.cfg.sxCarteles !== false && Object.keys(visto).filter(k => ahora - visto[k] < 8000).sort((a, b) => visto[b] - visto[a] || tEv[b] - tEv[a])[0];
+  $('cartel').classList.toggle('on', !!k);
+  if (!k || k + es + veh === cartelId) return;
+  cartelId = k + es + veh;
+  txt($('cT'), nombre(k, es));
+  const ev = evs.find(e => e.title === k), d = (ev && ev.propio ? ev.d : desc(k, es)).replace('%v', veh);
+  txt($('cX'), d ? '(' + d + ')' : '');
+  $('cartelFondo').setAttribute('d', tab(80 + $('cartelTxt').offsetWidth + 88));
+}
+
+/* ── propelente que queda (0-1): la etapa de arriba aparte del resto (como fuelPct de telemetria-directo) ── */
+const PROP = ['LiquidFuel', 'Oxidizer'];
+function fuel(stages) {
+  const gs = (stages || []).map(g => { let a = 0, m = 0; PROP.forEach(k => { const r = g.resources[k]; if (r) { a += r.amount; m += r.max; } }); return { s: g.stage, a, m }; }).filter(g => g.m > 0);
+  if (!gs.length) return {};
+  const top = Math.min(...gs.map(g => g.s)), up = gs.find(g => g.s === top), rest = gs.filter(g => g.s !== top);
+  const sum = rest.reduce((s, g) => ({ a: s.a + g.a, m: s.m + g.m }), { a: 0, m: 0 });
+  return { first: rest.length ? sum.a / sum.m : up.a / up.m, upper: up.a / up.m };
+}
+
+/* ── bucle: telemetría del mod 10 veces por segundo ── */
+async function tick() {
+  let t = null;
+  try { const r = await fetch(BASE + '/', { cache: 'no-store' }); if (r.ok) t = await r.json(); } catch (e) {}   // null: KSP cerrado o fuera de vuelo
+  const c = Halcon.cfg, es = c.sxEs === true, ap = (t && t.autopilot) || {}, t0 = Halcon.t0(), hold = !!c.hold && isFinite(c.holdMs);
+  // reloj: el de todos los overlays (Halcon.cuenta: la cuenta desde el T-0 del controlador, o el de la misión, con su hold; después del
+  // despegue, la hora del juego); sin T-0 ni vuelo, el tiempo de misión. T = "ahora" en la línea de tiempo, siempre la hora del juego.
+  const k = Halcon.cuenta(), Tc = k.hay ? k.diff / 1000 : t ? t.missionTime : null;
+  const T = t && t.missionTime > 0 ? t.missionTime : Tc !== null && Tc < 0 ? Tc : 0;
+  const hay = Tc !== null, L = (c.letra || 'T').toUpperCase().slice(0, 2) + (Tc < 0 ? '−' : '+'), hms = hay ? Halcon.hms(Tc * 1000) : '';
+  const mis = (ap.mission || c.nombreMision || (t && t.vessel) || '').toUpperCase(), veh = ap.vehicle || c.nombreCohete || 'Falcon 9';
+  document.body.classList.toggle('en-hold', hold);
+  if (!FIJA) {   // Static Fire no tiene vista propia acá: va la de lanzamiento, con los 9 motores
+    const fuego = t && (t.split ? (t.split.upper || {}).lit > 0 : (t.engines || []).some(e => e.firing));   // separados: la etapa 2, no el booster enfocado
+    if (T <= 0 || fuego) lastFire = Date.now();
+    const auto = T < -60 ? 'cuenta' : t && T > 0 && t.altitude > 0 && Date.now() - lastFire > COSTA * 1000 ? 'orbita' : 'lanzamiento';
+    vista({ cuenta: 'cuenta', costa: 'orbita', completa: 'lanzamiento', sf: 'lanzamiento' }[c.escena] || auto);
+  }
+
+  if (VISTA === 'cuenta') {
+    txt($('cL'), L); txt($('cD'), hms); txt($('cM'), mis);
+    $('cuentaFondo').setAttribute('d', tab(hold ? 380 : 316));
+    $('cuenta').classList.toggle('out', !hay);
+    return;
+  }
+  txt($('rL'), L); txt($('rD'), hms); txt($('mision'), mis);
+  $('reloj').classList.toggle('out', !hay); $('mision').classList.toggle('out', !hay);
+
+  // eventos del mod + STARTUP (T-1 min, como en SpaceX) y los propios del controlador (Estilo SpaceX), si hay cuenta o ya se despegó
+  const evs = (t && t.events) || [];
+  if (t0 !== null || hold || (t && t.missionTime > 0)) {
+    evs.push({ title: 'STARTUP', t: -60, done: T >= -60 });
+    (c.sxEventos || []).forEach(e => { const n = (e.n || '').trim().toUpperCase(); if (n && Number.isFinite(e.t)) evs.push({ title: n, t: e.t, done: T >= e.t, d: (e.d || '').trim(), propio: true }); });
+  }
+  cartel(evs, T, es, veh, !!t);
+  if (t) listo = true;
+  if (VISTA !== 'orbita') { $('tl').classList.toggle('out', !t); if (t) linea(evs, T, es); }
+
+  // antes de separar, la nave entera: s1 con los motores de más abajo (etapa 1) y su propelente, s2 con los de arriba (etapa 2).
+  // Después, las dos son la etapa 2 (null = perdida): con el piloto automático el mod la manda en split aunque el foco lo tenga el booster;
+  // sin él, es la nave enfocada, que ya no tiene los motores de la etapa 1.
+  const eng = (t && t.engines) || [], hi = eng.length ? Math.max(...eng.map(e => e.stage)) : 0, lo = eng.length ? Math.min(...eng.map(e => e.stage)) : 0;
+  const lit = s => eng.filter(e => e.stage === s && e.firing).reduce((n, e) => n + (e.nozzles || 1), 0);
+  // propelente: solo LF y oxidante (fuel()). Separados, si la nave enfocada es la etapa 2 (misma altitud que split.upper: es la misma nave)
+  // sale de sus tanques; el "fuel" del split suma los propelentes de todos los motores a bordo (con KALYPSO, su electricidad y su xenón).
+  // ponytail: con el foco en el booster no llegan los tanques de la etapa 2 y queda ese número; para eso el mod tendría que mandar LF y Ox
+  const f = fuel(t && t.stages), sp = t && t.split, sep = !!sp || (eng.length > 0 && hi === lo);
+  const up = sp && sp.upper && (sp.upper.altitude === t.altitude && f.upper != null ? { ...sp.upper, fuel: f.upper } : sp.upper);
+  const s2 = !t ? null : sp ? up : { speed: t.speed, altitude: t.altitude, gForce: t.gForce, lit: lit(lo), fuel: f.upper };
+  const s1 = !t ? null : sep ? s2 : { speed: t.speed, altitude: t.altitude, gForce: t.gForce, lit: lit(hi), fuel: f.first };
+  const tx = k => TXT[k][es ? 1 : 0];
+
+  if (VISTA === 'orbita') {
+    const s = s2 || null;
+    [['oV', 'vel', 'kmh', s && num(s.speed * 3.6, 0, es)], ['oA', 'alt', 'km', s && kmTxt(s.altitude, es)]].forEach(([id, l, u, v]) => {
+      const el = $(id); txt(el.querySelector('b'), tx(l)); txt(el.querySelector('i'), tx(u)); txt(el.querySelector('span'), v || '--'); el.classList.toggle('out', !s);
+    });
+    $('barra').classList.toggle('out', !t && !hay);
+    return;
+  }
+  if (VISTA === 'lanzamiento') $('paneles').classList.toggle('out', !t && !hay);
+  const der = VISTA === 'etapas' ? s2 : s1;   // a la derecha: fuerza G y motores de lo mismo que a la izquierda (lanzamiento) o de la etapa 2 (etapas)
+  G.A.set(s1 && s1.speed * 3.6 / MAX('V'), s1 ? num(s1.speed * 3.6, 0, es) : '--', tx('vel'), tx('kmh'));
+  G.B.set(s1 && s1.altitude / 1000 / MAX('A'), s1 ? kmTxt(s1.altitude, es) : '--', tx('alt'), tx('km'));
+  G.C.set(der && der.gForce / MAX('G'), der && der.gForce != null ? num(der.gForce, 1, es) : '--', tx('g'), tx('gu'));
+  G.D.set(der && der.fuel); G.D.motores(der ? der.lit || 0 : 0, VISTA === 'etapas' || sep ? 'mvac' : 'octa');
+  [G.A, G.B].forEach(g => g.el.classList.toggle('out', !s1)); [G.C, G.D].forEach(g => g.el.classList.toggle('out', !der));
+  if (VISTA === 'etapas') { txt($('et1'), tx(sep ? 'e2' : 'e1')); txt($('et2'), tx('e2')); $('et1').classList.toggle('out', !s1); $('et2').classList.toggle('out', !s2); }
+}
+setInterval(tick, 100); tick();
+</script></body></html>

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Estrellas (estilo SpaceX)</title>
+<style>
+  /* Pantalla en bucle estilo SpaceX: el cielo con la Vía Láctea corriéndose despacio (estrellas.js) y el logo en el medio. Para una escena de OBS
+     (fuente de navegador de 1920×1080) al empezar, en una pausa o al cerrar el directo.
+     Otro logo: spacex-estrellas.html?logo=assets/archivo.png (cualquier imagen de la carpeta Overlays). */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#000}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;overflow:hidden}
+  #cielo{position:absolute;left:0;top:0}
+  #vin{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 48%,transparent 50%,rgba(0,0,0,.6) 100%)}
+  #logo{position:absolute;left:50%;top:50%;width:720px;transform:translate(-50%,-50%);filter:drop-shadow(0 0 22px rgba(150,180,255,.3));animation:entra 2.4s ease-out both}
+  @keyframes entra{from{opacity:0}}
+</style></head><body>
+<div id="stage"><canvas id="cielo" width="1920" height="1080"></canvas><div id="vin"></div><img id="logo" alt="Halcon Space"></div>
+<script src="comun.js"></script>
+<script src="estrellas.js"></script>
+<script>
+Halcon.fit('stage');
+document.getElementById('logo').src = new URLSearchParams(location.search).get('logo') || 'assets/halcon-horizontal-blanco.svg';
+Estrellas(document.getElementById('cielo'));
+</script></body></html>

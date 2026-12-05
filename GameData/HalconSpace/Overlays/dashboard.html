@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telemetría en directo · Uso interno · Halcon Space</title>
+<!--
+  Panel interno de telemetría: todos los datos del vuelo a la vez.
+  Pensado para un monitor de la sala de control (1280–2560 px); se reordena en tablet y móvil.
+
+  Conectado al mod Halcon Space (mismo servidor que sirve esta página, o localhost:8085 si se abre como archivo).
+  Parámetros:  ?demo=1  simulación de ejemplo, sin KSP · ?vel=2  velocidad de la simulación
+               ?grafico=av | prop | aps | inc   gráfico inicial (también se recuerda el último elegido)
+
+  Datos reales:
+    HalconTelemetria.push({
+      t: 132.4,           // s desde T-0 (negativo antes del despegue)
+      v: 6420,            // km/h
+      alt: 38.2,          // km
+      g: 2.9,             // fuerza G
+      rp1: 14, lox: 16,   // % restante en la etapa activa
+      elec: 96,           // % de carga eléctrica
+      estado: 'ascenso',  // espera · encendido · ascenso · costa · completado
+      etapa: 1,           // 1 = primera etapa · 2 = segunda etapa
+      motores: [1,1,1,1,1,1,1,1,1], // 1 encendido · 0 apagado · -1 fallo (9 en etapa 1, 1 en etapa 2) o un número de encendidos
+      empuje: 100,        // % de empuje
+      ap: 82.1, pe: -1240, inc: 28.6   // apogeo km, perigeo km, inclinación °
+    })
+    HalconTelemetria.objetivo({ ap: 80, pe: 78, inc: 28.5 })
+    HalconTelemetria.reset()                             // borra el historial (nueva transmisión)
+  Los gráficos muestran solo datos reales, desde la primera lectura recibida hasta ahora.
+  Los ejes se ajustan solos al rango de tiempo, velocidad y altura recibidos.
+    HalconTelemetria.mision({ nombre: 'KALYPSO 2-4', vehiculo: 'Falcon 9 Block 5' })
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<style>
+  :root {
+    --hs-vacio:#0A0A0A; --hs-casco:#121214; --hs-grafito:#1A1A1C; --hs-panel:#242427; --hs-junta:#34343A; --hs-ceniza:#6E6E76;
+    --hs-niebla:#A6A6AE; --hs-lunar:#F2F2F0; --hs-rojo:#E8313A; --hs-telemetria:#49C6E5; --hs-exito:#3DD68C; --hs-advertencia:#F5B83D;
+    --mono:'IBM Plex Mono',ui-monospace,monospace; --tit:'Archivo',system-ui,sans-serif; --txt:'IBM Plex Sans',system-ui,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--hs-vacio); color:var(--hs-lunar); font-family:var(--txt); -webkit-font-smoothing:antialiased; }
+  a { color:var(--hs-rojo); } a:hover { color:#FF5A52; }
+  :focus-visible { outline:2px solid var(--hs-rojo); outline-offset:2px; }
+  .lbl { font:500 11px/1.2 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--hs-niebla); }
+  .num { font-family:var(--mono); font-variant-numeric:tabular-nums; font-weight:500; }
+
+  /* ---------- Barra superior ---------- */
+  .top { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:16px 28px; padding:14px 24px;
+    background:rgba(10,10,10,.94); border-bottom:1px solid var(--hs-panel); }
+  .top-m { display:grid; gap:6px; min-width:0; margin-right:auto; }
+  .top-m b { font:700 22px/1 var(--tit); font-stretch:125%; }
+  .int { display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border:1px solid var(--hs-junta); border-radius:6px; font:500 10px/1 var(--mono); letter-spacing:.14em; color:var(--hs-niebla); }
+  .clock { font-size:40px; line-height:1; color:var(--hs-lunar); letter-spacing:-.01em; }
+  .clock.is-pre { color:var(--hs-rojo); }
+  .chip { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border:1px solid currentColor; border-radius:6px; font:500 12px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase; white-space:nowrap; }
+  .chip svg { width:14px; height:14px; }
+  .c-tel { color:var(--hs-telemetria); } .c-ok { color:var(--hs-exito); } .c-warn { color:var(--hs-advertencia); } .c-err { color:var(--hs-rojo); } .c-mut { color:var(--hs-niebla); }
+
+  /* ---------- Rejilla principal ---------- */
+  main { display:grid; gap:12px; padding:12px; grid-template-columns:minmax(0,1fr); }
+  .card { min-width:0; display:flex; flex-direction:column; gap:14px; padding:16px 18px; background:var(--hs-casco); border:1px solid var(--hs-panel); border-radius:12px; }
+  .card-h { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  .card-h h2 { margin:0; font:700 15px/1 var(--tit); font-stretch:125%; letter-spacing:.02em; }
+
+  .reads { display:grid; gap:1px; grid-template-columns:repeat(2,minmax(0,1fr)); background:var(--hs-panel); border:1px solid var(--hs-panel); border-radius:12px; overflow:hidden; }
+  .rd { display:grid; gap:8px; align-content:start; padding:14px 16px; background:var(--hs-casco); }
+  .rd-v { font-size:30px; line-height:1; }
+  .rd-v small { margin-left:6px; font-size:13px; color:var(--hs-niebla); letter-spacing:.06em; }
+  .rd-d { font:500 12px/1 var(--mono); color:var(--hs-niebla); font-variant-numeric:tabular-nums; }
+  .rd .sw { display:inline-block; width:16px; border-top:3px solid currentColor; vertical-align:middle; margin-right:8px; }
+
+  /* Gráficos (SVG que se estira; los textos van en HTML para no deformarse) */
+  .plot { position:relative; height:260px; padding:0 40px 22px 52px; }
+  .plot.sm { height:170px; padding-right:12px; }
+  .plot svg { width:100%; height:100%; display:block; overflow:visible; }
+  .plot path { vector-effect:non-scaling-stroke; }
+  .ax { position:absolute; font:500 11px/1 var(--mono); color:var(--hs-ceniza); font-variant-numeric:tabular-nums; }
+  .ax-l { left:0; width:46px; text-align:right; transform:translateY(-50%); }
+  .ax-r { right:0; width:34px; transform:translateY(-50%); }
+  .ax-b { bottom:0; transform:translateX(-50%); }
+  .key { display:flex; flex-wrap:wrap; gap:18px; font:500 11px/1 var(--mono); letter-spacing:.1em; color:var(--hs-niebla); }
+  .key span { display:inline-flex; align-items:center; gap:8px; }
+  .key i { width:18px; border-top:2px solid currentColor; }
+  .key i.dash { border-top-style:dashed; }
+
+  /* Motores */
+  .eng { display:grid; grid-template-columns:auto minmax(0,1fr); gap:18px; align-items:center; }
+  .eng svg { width:150px; height:150px; }
+  .eng circle.m { stroke-width:2; transition:fill .2s; }
+  .eng-l { display:grid; gap:10px; }
+  .eng-l .rd-v { font-size:34px; }
+  .thr { height:8px; border-radius:4px; background:var(--hs-grafito); overflow:hidden; }
+  .thr i { display:block; height:100%; background:var(--hs-lunar); transition:width .25s linear; }
+
+  /* Tanques */
+  .tanks { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+  .tk { display:grid; gap:10px; }
+  .tk-bar { position:relative; height:120px; border:1px solid var(--hs-junta); border-radius:6px; background:var(--hs-grafito); overflow:hidden; }
+  .tk-fill { position:absolute; inset:auto 0 0; height:100%; background:var(--c); transition:height .25s linear; }
+  .tk-bar::after { content:""; position:absolute; inset:0; background:repeating-linear-gradient(to top,transparent 0 14px,rgba(10,10,10,.55) 14px 15px); }
+  .tk.is-low .tk-fill { background:var(--hs-advertencia); }
+  .tk-i { display:grid; gap:6px; }
+  .tk-i b { font:700 17px/1 var(--tit); font-stretch:125%; }
+  .tk-p { font-size:26px; line-height:1; }
+  .tk-p small { font-size:14px; color:var(--hs-niebla); }
+
+  /* Órbita */
+  .orb { display:grid; gap:14px; }
+  .orb-r { display:grid; grid-template-columns:96px minmax(0,1fr) auto; gap:12px; align-items:center; }
+  .orb-t { position:relative; height:10px; border-radius:5px; background:var(--hs-grafito); }
+  .orb-t i { position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--hs-telemetria); transition:width .25s linear; }
+  .orb-t b { position:absolute; top:-5px; bottom:-5px; width:2px; background:var(--hs-lunar); }
+  .orb-r .num { font-size:18px; text-align:right; min-width:120px; }
+  .orb-r .num small { font-size:12px; color:var(--hs-niebla); margin-left:4px; }
+
+
+  /* Estado del lanzamiento */
+  .st-card { flex-direction:row; flex-wrap:wrap; align-items:center; gap:16px 28px; }
+  .st-now { display:flex; align-items:center; gap:14px; min-width:0; color:var(--c); }
+  .st-ic { display:grid; place-items:center; width:52px; height:52px; border:1.5px solid currentColor; border-radius:12px; flex:none; }
+  .st-ic svg { width:26px; height:26px; }
+  .st-now b { display:block; font:700 28px/1 var(--tit); font-stretch:125%; }
+  .st-now .rd-d { display:block; margin-top:8px; }
+  .st-list { list-style:none; margin:0 0 0 auto; padding:0; display:flex; flex-wrap:wrap; gap:8px; }
+  .st-list li { display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid var(--hs-panel); border-radius:6px; font:500 12px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--hs-ceniza); }
+  .st-list li svg { width:14px; height:14px; }
+  .st-list li.on { color:var(--c); border-color:currentColor; background:var(--hs-grafito); }
+  /* Selector de gráfico */
+  .ch-sel { display:flex; flex-wrap:wrap; gap:6px; }
+  .ch-sel button { appearance:none; cursor:pointer; padding:8px 12px; border:1px solid var(--hs-panel); border-radius:6px; background:none; color:var(--hs-niebla);
+    font:500 12px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; }
+  .ch-sel button:hover { color:var(--hs-lunar); border-color:var(--hs-junta); }
+  .ch-sel button[aria-pressed="true"] { color:var(--hs-lunar); border-color:var(--hs-rojo); background:var(--hs-grafito); }
+  .sig { display:none; } .sig.on { display:inline-flex; }
+
+  /* ---------- Tablet / escritorio ---------- */
+  @media (min-width:760px) {
+    .reads { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    main { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .span-all { grid-column:1/-1; }
+  }
+  @media (min-width:1280px) {
+    main { grid-template-columns:minmax(0,2.1fr) minmax(0,1fr) minmax(0,1fr); padding:16px 24px 24px; gap:16px; }
+    .reads { grid-template-columns:repeat(6,minmax(0,1fr)); }
+    .rd-v { font-size:36px; }
+    .a-chart { grid-column:1; grid-row:3 / span 2; }
+    .a-chart .plot { height:390px; }
+    .a-eng { grid-column:2; } .a-tk { grid-column:3; }
+    .a-orb { grid-column:2 / span 2; }
+    .a-g { grid-column:1 / -1; }
+  }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-m">
+    <span class="lbl"><span id="m-veh">Falcon 9 Block 5</span> · <span class="int">USO INTERNO</span></span>
+    <b id="m-name">KALYPSO 2-4</b>
+  </div>
+  <span class="chip c-mut" id="stage">Etapa 1</span>
+  <span class="chip c-ok" id="link" role="status"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="4"/></svg><span>En vivo · <span id="hz">4</span> Hz</span></span>
+  <span class="clock num is-pre" id="clock" aria-live="off">T– 00:00:10</span>
+</header>
+
+<main>
+  <!-- Estado del lanzamiento -->
+  <section class="card st-card span-all" aria-label="Estado del lanzamiento" id="st-card" style="--c:var(--hs-advertencia)">
+    <div class="st-now"><span class="st-ic" id="st-ic"></span><div><span class="lbl">Estado</span><b id="st-name" role="status" aria-live="polite">En espera</b><span class="rd-d" id="st-since">—</span></div></div>
+    <ol class="st-list" id="st-list"></ol>
+  </section>
+  <!-- Lecturas principales -->
+  <section class="reads span-all" aria-label="Lecturas principales">
+    <div class="rd"><span class="lbl"><i class="sw" style="color:var(--hs-rojo)"></i>Velocidad</span><span class="rd-v num" id="r-v">0<small>km/h</small></span><span class="rd-d" id="d-v">Máx. 0 km/h</span></div>
+    <div class="rd"><span class="lbl"><i class="sw" style="color:var(--hs-telemetria)"></i>Altura</span><span class="rd-v num" id="r-a">0<small>m</small></span><span class="rd-d" id="d-a">Máx. 0 m</span></div>
+    <div class="rd"><span class="lbl">Fuerza G</span><span class="rd-v num" id="r-g">1,0<small>G</small></span><span class="rd-d" id="d-g">Máx. 1,0 G</span></div>
+    <div class="rd"><span class="lbl">Apogeo</span><span class="rd-v num" id="r-ap">0<small>km</small></span><span class="rd-d" id="d-ap">Objetivo 80 km</span></div>
+    <div class="rd"><span class="lbl">Perigeo</span><span class="rd-v num" id="r-pe">—<small>km</small></span><span class="rd-d" id="d-pe">Objetivo 78 km</span></div>
+    <div class="rd"><span class="lbl">Inclinación</span><span class="rd-v num" id="r-inc">0,00<small>°</small></span><span class="rd-d" id="d-inc">Objetivo 28,50°</span></div>
+  </section>
+
+  <!-- Altura y velocidad -->
+  <section class="card a-chart span-all">
+    <div class="card-h"><h2 id="ch-title">Altura y velocidad</h2>
+      <div class="ch-sel" role="group" aria-label="Gráfico a mostrar" id="ch-sel">
+        <button type="button" data-k="av" aria-pressed="true">Altura y velocidad</button>
+        <button type="button" data-k="prop" aria-pressed="false">Propelentes</button>
+        <button type="button" data-k="aps" aria-pressed="false">Apogeo y perigeo</button>
+        <button type="button" data-k="inc" aria-pressed="false">Inclinación</button>
+      </div></div>
+    <div class="key" id="ch-key"></div>
+    <div class="plot" id="pl-av">
+      <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+        <g stroke="#1A1A1C"><path d="M0 0H1000M0 75H1000M0 150H1000M0 225H1000M0 300H1000"/></g>
+        <g id="ch-paths"></g>
+      </svg>
+    </div>
+  </section>
+
+  <!-- Motores -->
+  <section class="card a-eng">
+    <div class="card-h"><h2>Motores</h2><span class="lbl" id="eng-name">Merlin 1D</span></div>
+    <div class="eng">
+      <svg viewBox="0 0 150 150" id="eng-svg" aria-hidden="true"></svg>
+      <div class="eng-l">
+        <span class="lbl">Encendidos</span>
+        <span class="rd-v num" id="eng-n">0/9</span>
+        <span class="lbl">Empuje</span>
+        <span class="num" id="thr-n" style="font-size:18px">0 %</span>
+        <div class="thr"><i id="thr" style="width:0"></i></div>
+      </div>
+    </div>
+    <div class="key"><span style="color:var(--hs-lunar)"><i style="width:10px;border-top-width:10px;border-radius:2px"></i>Encendido</span><span><i style="width:10px;border:1.5px solid var(--hs-ceniza);height:10px;border-radius:50%"></i>Apagado</span><span style="color:var(--hs-rojo)">✕ Fallo</span></div>
+  </section>
+
+  <!-- Combustible -->
+  <section class="card a-tk">
+    <div class="card-h"><h2>Combustible y energía</h2><span class="lbl" id="tk-st">Etapa 1</span></div>
+    <div class="tanks">
+      <div class="tk" id="tk-rp1" style="--c:var(--hs-lunar)"><div class="tk-bar"><div class="tk-fill" id="f-rp1"></div></div>
+        <div class="tk-i"><span class="lbl">Combustible</span><b>LF</b><span class="tk-p num" id="p-rp1">100<small>%</small></span><span class="lbl" id="s-rp1">Nominal</span></div></div>
+      <div class="tk" id="tk-lox" style="--c:var(--hs-telemetria)"><div class="tk-bar"><div class="tk-fill" id="f-lox"></div></div>
+        <div class="tk-i"><span class="lbl">Oxidante</span><b>Ox</b><span class="tk-p num" id="p-lox">100<small>%</small></span><span class="lbl" id="s-lox">Nominal</span></div></div>
+      <div class="tk" id="tk-elec" style="--c:var(--hs-niebla)"><div class="tk-bar"><div class="tk-fill" id="f-elec"></div></div>
+        <div class="tk-i"><span class="lbl">Carga eléctrica</span><b>EC</b><span class="tk-p num" id="p-elec">100<small>%</small></span><span class="lbl" id="s-elec">Nominal</span></div></div>
+    </div>
+  </section>
+
+  <!-- Parámetros orbitales -->
+  <section class="card a-orb span-all">
+    <div class="card-h"><h2>Parámetros orbitales</h2><span class="chip c-warn" id="orb-st">Suborbital</span></div>
+    <div class="orb">
+      <div class="orb-r"><span class="lbl">Apogeo</span><div class="orb-t"><i id="b-ap"></i><b id="t-ap"></b></div><span class="num" id="o-ap">0<small>/ 80 km</small></span></div>
+      <div class="orb-r"><span class="lbl">Perigeo</span><div class="orb-t"><i id="b-pe"></i><b id="t-pe"></b></div><span class="num" id="o-pe">—<small>/ 78 km</small></span></div>
+      <div class="orb-r"><span class="lbl">Inclinación</span><div class="orb-t"><i id="b-inc"></i><b id="t-inc"></b></div><span class="num" id="o-inc">0,00<small>/ 28,50°</small></span></div>
+    </div>
+  </section>
+
+  <!-- Fuerza G -->
+  <section class="card a-g">
+    <div class="card-h"><h2>Fuerza G</h2><span class="lbl" style="color:var(--hs-advertencia)">Límite 3,5 G</span></div>
+    <div class="plot sm" id="pl-g">
+      <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 0H1000V25H0Z" fill="#F5B83D" fill-opacity=".08"/>
+        <g stroke="#1A1A1C"><path d="M0 0H1000M0 50H1000M0 100H1000M0 150H1000M0 200H1000"/></g>
+        <path d="M0 150H1000" stroke="#6E6E76" stroke-dasharray="2 4"/>
+        <path id="g-area" fill="#F2F2F0" fill-opacity=".08"/>
+        <path id="g-line" fill="none" stroke="#F2F2F0" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const qs = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+  const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+  const num = (v, d = 0) => { const n = Math.abs(v); let [i, f] = n.toFixed(d).split('.'); i = i.replace(/\B(?=(\d{3})+(?!\d))/g, '.'); return (v < 0 ? '−' : '') + i + (f ? ',' + f : ''); };
+  const p2 = n => String(n).padStart(2, '0');
+  const fmtT = t => { const a = Math.abs(t), s = t < 0 ? Math.ceil(a) : Math.floor(a); return (t < 0 ? 'T– ' : 'T+ ') + [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(p2).join(':'); };
+  const fmtTs = t => { if (!t) return 'T+0'; const a = Math.round(Math.abs(t)); return (t < 0 ? '−' : '+') + Math.floor(a / 60) + ':' + p2(a % 60); };
+  const clamp = x => Math.max(0, Math.min(1, x));
+
+  /* ---------- Escalas automáticas: el eje X va de la primera lectura a la última ---------- */
+  const V_STEPS = [1000, 2000, 3000, 6000, 9000, 12000, 18000, 24000, 30000];
+  const A_STEPS = [1, 2, 5, 10, 20, 30, 60, 90, 120, 150, 210, 300];
+  const T_STEPS = [10, 15, 30, 60, 120, 300, 600, 900, 1800];
+  const nice = (x, steps) => steps.find(s => x <= s) ?? Math.ceil(x / steps[steps.length - 1]) * steps[steps.length - 1];
+  let dom = [0, 60];
+  const X = t => clamp((t - dom[0]) / (dom[1] - dom[0])) * 1000;
+  const Y = (v, r) => 300 - clamp((v - r[0]) / (r[1] - r[0])) * 300;
+
+  /* Gráficos seleccionables: series, colores y escala de cada eje */
+  const CHARTS = {
+    av:   { t: 'Altura y velocidad', s: [{ k: 'v', c: '#E8313A', n: 'Velocidad' }, { k: 'alt', c: '#49C6E5', n: 'Altura', ax: 'r' }],
+            l: { u: 'km/h', steps: V_STEPS }, r: { u: 'km', steps: A_STEPS } },
+    prop: { t: 'Propelentes y energía', s: [{ k: 'rp1', c: '#F2F2F0', n: 'LF' }, { k: 'lox', c: '#49C6E5', n: 'Ox' }, { k: 'elec', c: '#A6A6AE', n: 'Carga eléctrica', dash: 1 }],
+            l: { u: '%', fixed: [0, 100] } },
+    aps:  { t: 'Apogeo y perigeo', s: [{ k: 'ap', c: '#49C6E5', n: 'Apogeo' }, { k: 'pe', c: '#E8313A', n: 'Perigeo' }],
+            l: { u: 'km', steps: A_STEPS, floor: -500 }, target: 1 },
+    inc:  { t: 'Inclinación', s: [{ k: 'inc', c: '#F2F2F0', n: 'Inclinación' }], l: { u: '°', auto: 1, d: 2 } }
+  };
+  let chartK = qs.get('grafico') || store.get('halcon-dashboard-grafico') || 'av';
+  if (!CHARTS[chartK]) chartK = 'av';
+  const live = k => (k === 'v' || k === 'alt') ? samples : samples.filter(x => !x.pre);   // las lecturas precargadas solo tienen altura y velocidad
+  function range(cfg, keys) {
+    if (cfg.fixed) return cfg.fixed;
+    let mn = Infinity, mx = -Infinity;
+    keys.forEach(k => live(k).concat(chartK === 'av' ? est : []).forEach(x => { mn = Math.min(mn, x[k]); mx = Math.max(mx, x[k]); }));
+    if (!isFinite(mn)) return [0, 1];
+    if (cfg.auto) { const pad = Math.max(.05, (mx - mn) * .12); return [mn - pad, mx + pad]; }
+    const hi = nice(Math.max(mx, 0) * 1.08 || .1, cfg.steps);
+    const lo = mn < 0 ? Math.max(cfg.floor ?? -Infinity, -nice(-mn, cfg.steps)) : 0;
+    return [lo, hi];
+  }
+  const fmtAx = (v, r, d) => num(v, d ?? (r[1] - r[0] < 6 ? 1 : 0));
+  function setChart(k) {
+    chartK = k; store.set('halcon-dashboard-grafico', k);
+    const cfg = CHARTS[k];
+    $('ch-title').textContent = cfg.t;
+    [...$('ch-sel').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k));
+    $('ch-key').innerHTML = cfg.s.map(se => `<span style="color:${se.c}"><i${se.dash ? ' class="dash"' : ''}></i>${se.n}</span>`).join('')
+      + (cfg.target ? '<span><i class="dash"></i>Objetivo</span>' : '') + (k === 'av' && est.length ? '<span style="color:var(--hs-niebla)"><i class="dash"></i>Estimado</span>' : '') + '<span id="av-from">Esperando datos</span>';
+    render();
+  }
+  $('ch-sel').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setChart(b.dataset.k); });
+  const YG = g => { g = Math.max(0, Math.min(4, g)); return g <= 1 ? 200 - g * 50 : 150 - (g - 1) / 3 * 150; };
+
+  function timeTicks(padR) {
+    const span = dom[1] - dom[0], step = T_STEPS.find(s => span / s <= 6) || 3600, out = [];
+    for (let t = Math.ceil(dom[0] / step) * step; t <= dom[1]; t += step)
+      out.push(`<span class="ax ax-b" style="left:calc(52px + ${(t - dom[0]) / span} * (100% - ${52 + padR}px))">${fmtTs(t)}</span>`);
+    return out.join('');
+  }
+  const yLbl = (side, y, s, c = '') => `<span class="ax ax-${side}" style="top:calc(${y} * (100% - 22px))${c}">${s}</span>`;
+  function drawChart() {
+    const cfg = CHARTS[chartK], L = cfg.s.filter(x => x.ax !== 'r'), R = cfg.s.filter(x => x.ax === 'r');
+    const rl = range(cfg.l, L.map(x => x.k)), rr = R.length ? range(cfg.r, R.map(x => x.k)) : null;
+    let p = '';
+    if (rl[0] < 0 && rl[1] > 0) p += `<path d="M0 ${Y(0, rl).toFixed(1)}H1000" stroke="#34343A"/>`;
+    if (cfg.target) [target.ap, target.pe].forEach(v => p += `<path d="M0 ${Y(v, rl).toFixed(1)}H1000" stroke="#6E6E76" stroke-dasharray="2 5"/>`);
+    cfg.s.forEach(se => {
+      const r = se.ax === 'r' ? rr : rl;
+      if (chartK === 'av' && est.length) p += `<path d="${pathOf(est.map(x => [x.t, x[se.k]]), v => Y(v, r))}" fill="none" stroke="${se.c}" stroke-opacity=".6" stroke-width="2" stroke-dasharray="6 6"/>`;
+      p += `<path d="${pathOf(live(se.k).map(x => [x.t, x[se.k]]), v => Y(v, r))}" fill="none" stroke="${se.c}" stroke-width="3" stroke-linejoin="round"${se.dash ? ' stroke-dasharray="6 5"' : ''}/>`;
+    });
+    $('ch-paths').innerHTML = p;
+    const tick = (r, i) => r[0] + (r[1] - r[0]) * (3 - i) / 3;
+    $('ax-av').innerHTML = [0, 1, 2, 3].map(i => yLbl('l', i / 3, fmtAx(tick(rl, i), rl, cfg.l.d) + (i === 3 ? ' ' + cfg.l.u : ''))).join('')
+      + (rr ? [0, 1, 2, 3].map(i => yLbl('r', i / 3, fmtAx(tick(rr, i), rr, cfg.r.d) + (i === 3 ? ' ' + cfg.r.u : ''), ';color:' + R[0].c)).join('') : '')
+      + timeTicks(40);
+  }
+  function drawAxes() {
+    $('ax-g').innerHTML = [['4 G', 0], ['3 G', .25], ['2 G', .5], ['1 G', .75], ['0', 1]].map(([s, y]) => yLbl('l', y, s)).join('') + timeTicks(12);
+  }
+  $('pl-av').insertAdjacentHTML('beforeend', '<div id="ax-av"></div>');
+  $('pl-g').insertAdjacentHTML('beforeend', '<div id="ax-g"></div>');
+
+  /* ---------- Motores ---------- */
+    function engSvg(state) {
+    const n = state.length, ring = Math.max(0, n - 1), start = ring === 2 ? 0 : -Math.PI / 2, rr = Math.min(15, Math.floor(Math.PI * 50 / Math.max(ring, 1)) - 2),
+      pos = n === 0 ? [] : n === 1 ? [[75, 75, 34]] : [[75, 75, rr], ...Array.from({ length: ring }, (_, i) => { const a = i / ring * Math.PI * 2 + start; return [75 + Math.cos(a) * 50, 75 + Math.sin(a) * 50, rr]; })]; // 2 laterales (SRB) a izquierda y derecha
+    $('eng-svg').innerHTML = `<circle cx="75" cy="75" r="72" fill="none" stroke="#34343A"/>` + pos.map(([x, y, r], i) => {
+      const s = state[i];
+      if (s === -1) return `<g><circle class="m" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="#E8313A"/><path d="M${x - 6} ${y - 6}l12 12M${x + 6} ${y - 6}l-12 12" stroke="#E8313A" stroke-width="2"/></g>`;
+      return `<circle class="m" cx="${x}" cy="${y}" r="${r}" fill="${s ? '#F2F2F0' : 'none'}" stroke="${s ? '#F2F2F0' : '#6E6E76'}"/>`;
+    }).join('');
+  }
+
+  /* ---------- Estado ---------- */
+  let est = [], samples = [], target = { ap: 80, pe: 78, inc: 28.5 }, lastAt = 0, gMax = 1, vMax = 0, aMax = 0, lastStage = 1;
+  const pathOf = (arr, yf) => arr.length ? 'M' + arr.map(p => X(p[0]).toFixed(1) + ' ' + yf(p[1]).toFixed(1)).join('L') : '';
+
+  function tank(id, pct) {
+    pct = Math.max(0, Math.min(100, pct)); const low = pct < 10;
+    $('f-' + id).style.height = pct + '%';
+    $('p-' + id).innerHTML = num(pct) + '<small>%</small>';
+    $('tk-' + id).classList.toggle('is-low', low);
+    const s = $('s-' + id); s.textContent = low ? '‖ Reserva baja' : 'Nominal'; s.style.color = low ? 'var(--hs-advertencia)' : '';
+  }
+  function orbRow(k, val, shown, tgt, max, d, unit) {
+    $('b-' + k).style.width = clamp(val / max) * 100 + '%';
+    $('t-' + k).style.left = tgt / max * 100 + '%';
+    $('o-' + k).innerHTML = shown + `<small>/ ${num(tgt, d)} ${unit}</small>`;
+  }
+  /* Estados del lanzamiento: icono + texto, nunca solo color */
+  const IC = {
+    espera: '<path d="M6 4v8M10 4v8"/>',
+    encendido: '<path d="M8 14c-2.8 0-4.5-1.9-4.5-4.4C3.5 6.5 8 5 7 1.8c2.6 1.3 5.5 4.4 5.5 7.8 0 2.5-1.7 4.4-4.5 4.4Z"/>',
+    ascenso: '<path d="M8 14V3M4 7l4-4 4 4"/>',
+    costa: '<path d="M2 11c3-6 9-6 12 0"/><circle cx="8" cy="6.5" r="1.2" fill="currentColor"/>',
+    completado: '<path d="M3 8.5l3.2 3.2L13 5"/>'
+  };
+  const ST = {
+    espera: ['En espera', '--hs-advertencia'], encendido: ['Quema', '--hs-rojo'], ascenso: ['Ascenso', '--hs-telemetria'],
+    costa: ['Costa', '--hs-lunar'], completado: ['Completado', '--hs-exito']
+  };
+  const svgI = k => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+  $('st-list').innerHTML = Object.keys(ST).map(k => `<li data-k="${k}" style="--c:var(${ST[k][1]})">${svgI(k)}${ST[k][0]}</li>`).join('');
+  let stNow = null, stSince = 0;
+  function renderStatus(s) {
+    const k = ST[s.estado] ? s.estado : 'espera';
+    if (k !== stNow) {
+      stNow = k; stSince = s.t;
+      $('st-card').style.setProperty('--c', 'var(' + ST[k][1] + ')');
+      $('st-ic').innerHTML = svgI(k); $('st-name').textContent = ST[k][0];
+      [...$('st-list').children].forEach(li => li.classList.toggle('on', li.dataset.k === k));
+    }
+    const d = Math.max(0, s.t - stSince);
+    $('st-since').textContent = 'Desde ' + fmtT(stSince) + ' · ' + Math.floor(d / 60) + ':' + p2(Math.floor(d) % 60) + ' en este estado';
+  }
+  const fmtAlt = a => a < 1 ? num(a * 1000) + ' m' : num(a, 1) + ' km';
+
+  function render() {
+    const s = samples[samples.length - 1];
+    if (!s) { if ($('av-from')) $('av-from').textContent = 'Esperando datos'; $('ch-paths').innerHTML = ''; ['g-line', 'g-area'].forEach(id => $(id).setAttribute('d', '')); return; }
+    $('clock').textContent = fmtT(s.t); $('clock').classList.toggle('is-pre', s.t < 0);
+    renderStatus(s);
+    $('stage').textContent = 'Etapa ' + s.etapa; $('tk-st').textContent = 'Etapa ' + s.etapa;
+
+    // Gráficos: todo lo recibido desde la primera lectura
+    dom = [samples[0].t, Math.max(samples[0].t + 60, s.t, chartK === 'av' && est.length ? est[est.length - 1].t : 0)];
+    vMax = Math.max(vMax, s.v); aMax = Math.max(aMax, s.alt); gMax = Math.max(gMax, s.g);
+    drawAxes(); drawChart();
+    const gs = samples.filter(x => x.g != null), gp = pathOf(gs.map(x => [x.t, x.g]), YG);
+    $('g-line').setAttribute('d', gp);
+    $('g-area').setAttribute('d', gs.length ? gp + `L${X(gs[gs.length - 1].t).toFixed(1)} 200L${X(gs[0].t).toFixed(1)} 200Z` : '');
+    $('av-from').textContent = 'Desde ' + fmtT(samples[0].t) + ' · ' + num(samples.length) + ' lecturas';
+
+    $('r-v').innerHTML = num(s.v) + '<small>km/h</small>';
+    $('d-v').textContent = 'Máx. ' + num(vMax) + ' km/h';
+    $('r-a').innerHTML = s.alt < 1 ? num(s.alt * 1000) + '<small>m</small>' : num(s.alt, 1) + '<small>km</small>';
+    $('d-a').textContent = 'Máx. ' + fmtAlt(aMax);
+    $('r-g').innerHTML = num(s.g, 1) + '<small>G</small>'; $('r-g').style.color = s.g >= 3.5 ? 'var(--hs-advertencia)' : '';
+    $('d-g').textContent = 'Máx. ' + num(gMax, 1) + ' G';
+    const peTxt = s.pe < -999 ? '< −999' : num(s.pe, 1);
+    $('r-ap').innerHTML = num(Math.max(0, s.ap), 1) + '<small>km</small>';
+    $('r-pe').innerHTML = peTxt + '<small>km</small>';
+    $('r-inc').innerHTML = num(s.inc, 2) + '<small>°</small>';
+    $('d-ap').textContent = 'Objetivo ' + num(target.ap) + ' km'; $('d-pe').textContent = 'Objetivo ' + num(target.pe) + ' km';
+    $('d-inc').textContent = 'Objetivo ' + num(target.inc, 2) + '°';
+
+    const st = Array.isArray(s.motores) ? s.motores : [];
+    engSvg(st); $('eng-name').textContent = (s.etapa === 1 ? 'Primera etapa' : 'Etapa superior') + ' · ×' + st.length;
+    $('eng-n').textContent = st.filter(x => x === 1).length + '/' + st.length;
+    $('eng-n').style.color = st.includes(-1) ? 'var(--hs-rojo)' : '';
+    $('thr-n').textContent = num(s.empuje) + ' %'; $('thr').style.width = s.empuje + '%';
+
+    tank('rp1', s.rp1); tank('lox', s.lox); tank('elec', s.elec);
+    const om = target.ap * 1.25;
+    orbRow('ap', Math.max(0, s.ap), num(Math.max(0, s.ap), 1), target.ap, om, 1, 'km');
+    orbRow('pe', Math.max(0, s.pe), peTxt, target.pe, om, 1, 'km');
+    orbRow('inc', s.inc, num(s.inc, 2), target.inc, target.inc * 1.25, 2, '°');
+    const inOrbit = s.pe > 70;
+    $('orb-st').className = 'chip ' + (inOrbit ? 'c-ok' : 'c-warn');
+    $('orb-st').textContent = inOrbit ? '✓ Órbita estable' : (s.pe > 0 ? '‖ Órbita baja' : '‖ Suborbital');
+  }
+
+  /* ---------- API pública ---------- */
+  let rateN = 0;
+  window.HalconTelemetria = {
+    push(d) {
+      const s = { t: +d.t, v: +d.v || 0, alt: +d.alt || 0, g: +d.g || 0, rp1: d.rp1 ?? 100, lox: d.lox ?? 100, etapa: d.etapa || lastStage,
+        motores: d.motores ?? 0, empuje: d.empuje ?? 0, ap: d.ap ?? 0, pe: d.pe ?? -6371, inc: d.inc ?? 0,
+        elec: d.elec ?? 100, estado: d.estado || (samples.length ? samples[samples.length - 1].estado : 'espera') };
+      lastStage = s.etapa;
+      if (samples.length && s.t < samples[samples.length - 1].t) { samples = samples.filter(x => x.t < s.t); }
+      samples.push(s); if (samples.length > 5000) samples.splice(0, samples.length - 5000);
+      lastAt = Date.now(); rateN++; render();
+    },
+    objetivo(o) { Object.assign(target, o); render(); },
+    mision(m) { if (m.nombre) $('m-name').textContent = m.nombre; if (m.vehiculo) $('m-veh').textContent = m.vehiculo; },
+    reset() { samples = []; stNow = null; gMax = 1; vMax = 0; aMax = 0; lastStage = 1; render(); },
+    // historial ya recorrido (/history): solo altura y velocidad; el resto de lecturas se llenan desde ahora
+    preload(arr) { samples = arr.map(d => ({ t: +d.t, v: d.v, alt: d.alt, pre: true, g: null, rp1: 100, lox: 100, elec: 100, etapa: 1, motores: 0, empuje: 0, ap: 0, pe: -6371, inc: 0, estado: 'espera' })); },
+    // curva estimada (/profile), {t, v km/h, alt km}
+    estimado(pts) { const had = est.length; est = pts; if (had !== est.length) setChart(chartK); else render(); }
+  };
+  setInterval(() => {
+    const rate = rateN; rateN = 0;
+    const lost = lastAt && Date.now() - lastAt > 5000;
+    $('link').className = 'chip ' + (lost ? 'c-warn' : 'c-ok');
+    $('link').lastElementChild.textContent = lost ? '‖ Sin señal · ' + Math.round((Date.now() - lastAt) / 1000) + ' s' : 'En vivo · ' + rate + ' Hz';
+  }, 1000);
+  setChart(chartK);
+
+  /* ---------- Conexión con el mod Halcon Space ---------- */
+  const BASE = location.protocol === 'file:' ? 'http://localhost:8085' : '', POLL_MS = 250;
+  const getJSON = async p => { const r = await fetch(BASE + p, { cache: 'no-store' }); if (!r.ok) throw 0; return r.json(); };
+  const ESTADO = { 'EN ESPERA': 'espera', 'ASCENSO': 'ascenso', 'COSTA': 'costa', 'QUEMA': 'encendido', 'COMPLETADO': 'completado' };   // autopilot.status del mod
+
+  // Propelente que queda (%). Primera etapa = todas las etapas con propelente menos la superior; segunda etapa = la superior (menor número de etapa).
+  // La carga eléctrica es de toda la nave.
+  const hasProp = g => ['LiquidFuel', 'Oxidizer', 'SolidFuel'].some(k => g.resources[k]);
+  function left(stages, res, second) {
+    stages = stages || [];
+    const props = stages.filter(hasProp), top = props.length ? Math.min(...props.map(g => g.stage)) : null;
+    const gs = res === 'ElectricCharge' ? stages : props.filter(g => second ? g.stage === top : g.stage !== top || props.length === 1);
+    let a = 0, m = 0; gs.forEach(g => { const r = g.resources[res]; if (r) { a += r.amount; m += r.max; } });
+    return m ? a / m * 100 : null;
+  }
+
+  let lastT = null, lastVessel = null;
+  async function preload() {
+    try { const h = await getJSON('/history'); HalconTelemetria.preload(h.map(p => ({ t: p.t, v: p.speed * 3.6, alt: p.altitude / 1000 }))); } catch (e) { /* sin historial */ }
+  }
+  async function tick() {
+    let t;
+    try { t = await getJSON('/'); } catch (e) { return; }   // telemetría apagada o fuera de vuelo: el indicador pasa a "Sin señal"
+    if (t.vessel !== lastVessel || (lastT !== null && t.missionTime < lastT - 1)) {   // otra nave o vuelo revertido: empezar de cero
+      HalconTelemetria.reset(); lastVessel = t.vessel; await preload();
+    }
+    lastT = t.missionTime;
+    const evs = t.events || [], second = evs.some(e => e.title === 'STAGE SEP' && e.done), eng = t.engines || [], ap = t.autopilot;
+    // motores de la etapa que vuela: los que se encienden en el despegue (mayor número de etapa) o los de la etapa superior (menor)
+    const stagesOf = eng.map(e => e.stage), hi = Math.max(...stagesOf), lo = Math.min(...stagesOf);
+    const es = eng.filter(e => e.stage === (second ? lo : hi));
+    HalconTelemetria.push({
+      t: t.missionTime, v: t.speed * 3.6, alt: t.altitude / 1000, g: t.gForce,
+      rp1: left(t.stages, 'LiquidFuel', second), lox: left(t.stages, 'Oxidizer', second), elec: left(t.stages, 'ElectricCharge', second),
+      estado: ap ? (ESTADO[ap.status] || 'espera') : 'espera', etapa: second ? 2 : 1,
+      motores: es.flatMap(e => !e.nozzles ? [e.firing ? 1 : 0] : Array.from({ length: 9 }, (_, i) => e.firing && (e.nozzles === 9 || (e.nozzles === 3 ? [0, 1, 5].includes(i) : i === 0)) ? 1 : 0)),   // Octaweb: siempre 9, encendidos según su modo empuje: t.enginesFiring ? t.throttle * 100 : 0,
+      ap: t.apoapsis == null ? 0 : t.apoapsis / 1000, pe: t.periapsis == null ? undefined : t.periapsis / 1000, inc: t.inclination || 0
+    });
+    if (ap) HalconTelemetria.objetivo({ ap: ap.apoapsis / 1000, pe: ap.periapsis / 1000, inc: ap.inclination });
+    HalconTelemetria.mision({ nombre: (t.vessel || '').toUpperCase(), vehiculo: (t.body || '').toUpperCase() });
+  }
+  async function profile() {   // curva estimada: solo existe tras "Calcular plan" / Despegar
+    try { const p = await getJSON('/profile'); HalconTelemetria.estimado(p.map(x => ({ t: x.t, v: x.speed * 3.6, alt: x.altitude / 1000 }))); } catch (e) { HalconTelemetria.estimado([]); }
+  }
+  function connect() { setInterval(tick, POLL_MS); setInterval(profile, 5000); tick(); profile(); }
+
+  /* ---------- Simulación de ejemplo (solo con ?demo=1) ---------- */
+  if (qs.get('demo') !== '1') { connect(); return; }
+  const simEstado = t => t < 0 ? 'espera' : t <= 144 ? 'ascenso' : t < 152 ? 'costa' : t < 520 ? 'encendido' : 'completado';
+  const sim = t => ({ ...simF(t), estado: simEstado(t), elec: Math.max(0, 100 - Math.max(0, t + 10) * .028) });
+  const simF = t => {
+    const base = { inc: 28.62 - Math.min(1, Math.max(0, t) / 520) * .12 };
+    if (t < 0) return { v: 0, alt: 0, g: 1, rp1: 100, lox: 100, etapa: 1, motores: 0, empuje: 0, ap: 0, pe: -6371, inc: 0 };
+    if (t <= 144) { const u = t / 144, mq = t > 45 && t < 70; let g = 1.25 + 1.95 * Math.pow(u, 2.2); if (mq) g *= .82;
+      const alt = 42 * Math.pow(u, 1.9);
+      return { ...base, v: 1840 * Math.pow(u, 1.55) * 3.6, alt, g, rp1: 100 - 93 * u, lox: 100 - 91 * u, etapa: 1, motores: 9, empuje: mq ? 72 : 100,
+        ap: alt + 60 * Math.pow(u, 2.4), pe: -6371 + 3900 * Math.pow(u, 2) }; }
+    if (t < 152) return { ...base, v: 6624, alt: 42 + (t - 144) * .4, g: 0, rp1: 100, lox: 100, etapa: 2, motores: 0, empuje: 0, ap: 102, pe: -2470 };
+    if (t < 520) { const u = (t - 152) / 368;
+      return { ...base, v: (1840 + 439.4 * Math.pow(u, 1.35)) * 3.6, alt: 45 + 35 * (1 - Math.pow(1 - u, 2.2)), g: .7 + 2.3 * Math.pow(u, 1.3), rp1: 100 - 88 * u, lox: 100 - 85 * u,
+        etapa: 2, motores: 1, empuje: 100, ap: 102 - 21.8 * u, pe: -2470 + 2548.4 * Math.pow(u, 1.6) }; }
+    return { ...base, v: 8206, alt: 80, g: 0, rp1: 12, lox: 15, etapa: 2, motores: 0, empuje: 0, ap: 80.2, pe: 78.4 };
+  };
+  const T_END = 600, KEY = 'halcon-telemetria-dashboard-T', speed = parseFloat(qs.get('vel')) || 1;
+  let T = parseFloat(store.get(KEY)); if (isNaN(T) || T > T_END) T = -10;
+  for (let t = -10; t < T; t += 1) HalconTelemetria.push({ t, ...sim(t) });
+  setInterval(() => {
+    T += .25 * speed;
+    if (T > T_END) { T = -10; HalconTelemetria.reset(); }
+    store.set(KEY, T.toFixed(2));
+    HalconTelemetria.push({ t: T, ...sim(T) });
+  }, 250);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Señal GPS</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* La señal GPS de la nave activa (GET /gps), arriba a la izquierda, debajo del logo. Fondo transparente: va encima de otro overlay.
+     Marca Halcon Space: telemetría #49C6E5, vacío #0A0A0A */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;color:#F2F2F0;font:500 15px 'IBM Plex Mono',monospace;letter-spacing:.12em}
+  #caja{position:absolute;left:64px;top:128px;width:430px;padding:18px 22px;background:rgba(10,10,10,.84);border:1px solid #34343A;border-radius:12px;transition:opacity .5s}
+  #caja.off{opacity:0}
+  header{display:flex;align-items:center;gap:10px;color:#49C6E5}
+  header i{width:9px;height:9px;border-radius:50%;background:currentColor}
+  header span:last-child{margin-left:auto;color:#A6A6AE}
+  .sinsenal header{color:#FF9F1C}
+  dl{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin-top:16px}
+  dt{font-size:12px;color:#A6A6AE}
+  dd{font:700 28px Archivo,sans-serif;font-stretch:112%;letter-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap;margin-top:3px}
+  dd small{font:500 14px 'IBM Plex Mono',monospace;color:#A6A6AE;margin-left:4px}
+  #falta{margin-top:12px;color:#A6A6AE}
+  .sinsenal dl,.senal #falta{display:none}
+</style></head><body>
+<div id="stage">
+  <div id="caja" class="off">
+    <header><i></i><span id="titulo">GPS</span><span id="sats"></span></header>
+    <dl>
+      <div><dt>LATITUD</dt><dd id="lat">--</dd></div>
+      <div><dt>LONGITUD</dt><dd id="lon">--</dd></div>
+      <div><dt id="destino">DESTINO</dt><dd id="dist">--</dd></div>
+      <div><dt>RUMBO</dt><dd id="rumbo">--</dd></div>
+    </dl>
+    <p id="falta"></p>
+  </div>
+</div>
+<script src="comun.js"></script>
+<script>
+Halcon.fit('stage');
+const $ = id => document.getElementById(id), n = (v, d) => v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const CARD = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+function pinta(g) {
+  $('caja').classList.toggle('off', !g);
+  if (!g) return;
+  $('caja').classList.toggle('sinsenal', !g.fix);
+  $('caja').classList.toggle('senal', g.fix);
+  $('titulo').textContent = g.fix ? 'GPS · ±' + Math.max(1, Math.round(g.precision)) + ' m' : 'GPS · SIN SEÑAL';
+  $('sats').textContent = g.satelites + ' SAT';
+  $('falta').textContent = g.satelites + ' de 4 satélites a la vista';
+  if (!g.fix) return;
+  $('lat').innerHTML = n(Math.abs(g.lat), 3) + '°<small>' + (g.lat < 0 ? 'S' : 'N') + '</small>';
+  $('lon').innerHTML = n(Math.abs(g.lon), 3) + '°<small>' + (g.lon < 0 ? 'O' : 'E') + '</small>';
+  $('destino').textContent = 'A ' + g.destino.toUpperCase().slice(0, 20);
+  const m = g.distancia;
+  $('dist').innerHTML = (m < 10000 ? n(m, 0) + '<small>m</small>' : n(m / 1000, 1) + '<small>km</small>');
+  $('rumbo').innerHTML = String(Math.round(g.rumbo) % 360).padStart(3, '0') + '°<small>' + CARD[Math.round(g.rumbo / 45) % 8] + '</small>';
+}
+const pedir = () => fetch(BASE + '/gps', { cache: 'no-store' }).then(r => r.json()).then(pinta).catch(() => pinta(null));
+pedir(); setInterval(pedir, 500);
+</script>
+</body></html>

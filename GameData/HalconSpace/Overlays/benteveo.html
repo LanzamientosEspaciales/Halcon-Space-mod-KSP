@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcon Space — Escaneo Benteveo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Lo escaneado por los Benteveo (GET /benteveo), arriba a la derecha. Fondo transparente: va encima de otro overlay.
+     Marca Halcon Space: vacío #0A0A0A, con el amarillo del benteveo */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;transform-origin:center;color:#F2F2F0;font:500 15px 'IBM Plex Mono',monospace;letter-spacing:.12em}
+  #caja{position:absolute;right:64px;top:128px;width:430px;padding:18px 22px;background:rgba(10,10,10,.84);border:1px solid #34343A;border-radius:12px;transition:opacity .5s}
+  #caja.off{opacity:0}
+  header{display:flex;align-items:center;gap:10px;color:#FCCC18;font-size:13px;white-space:nowrap}
+  header i{width:9px;height:9px;border-radius:50%;background:currentColor}
+  header span:last-child{margin-left:auto;color:#A6A6AE}
+  ul{list-style:none;display:grid;gap:11px;margin-top:16px}
+  li{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;row-gap:5px}
+  li span{font-size:12px;color:#A6A6AE}
+  li b{font:700 22px Archivo,sans-serif;font-stretch:112%;letter-spacing:0;font-variant-numeric:tabular-nums}
+  li div{width:100%;height:5px;background:#26262C;border-radius:3px;overflow:hidden}
+  li div i{display:block;height:100%;width:0;background:#FCCC18;transition:width .8s}
+</style></head><body>
+<div id="stage">
+  <div id="caja" class="off">
+    <header><i></i><span id="titulo">BENTEVEO</span><span id="sats"></span></header>
+    <ul id="filas"></ul>
+  </div>
+</div>
+<script src="comun.js"></script>
+<script>
+Halcon.fit('stage');
+const $ = id => document.getElementById(id);
+const filas = [['relieve', 'RELIEVE (RADAR)'], ['foto', 'FOTO EN DETALLE'], ['biomas', 'BIOMAS'], ['recursos', 'RECURSOS'], ['anomalias', 'ANOMALÍAS']].map(([clave, nombre]) => {
+  const li = document.createElement('li');
+  li.innerHTML = '<span></span><b></b><div><i></i></div>';
+  li.querySelector('span').textContent = nombre;
+  $('filas').append(li);
+  return [clave, li.querySelector('b'), li.querySelector('div i')];
+});
+function pinta(d) {
+  $('caja').classList.toggle('off', !d);
+  if (!d) return;
+  $('titulo').textContent = 'BENTEVEO · ' + d.cuerpo.toUpperCase();
+  $('sats').textContent = d.escaneando + ' DE ' + d.satelites + ' ESCANEANDO';
+  for (const [clave, numero, barra] of filas) {
+    numero.textContent = d[clave].toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+    barra.style.width = d[clave] + '%';
+  }
+}
+const pedir = () => fetch(BASE + '/benteveo', { cache: 'no-store' }).then(r => r.json()).then(pinta).catch(() => pinta(null));
+pedir(); setInterval(pedir, 500);
+</script>
+</body></html>

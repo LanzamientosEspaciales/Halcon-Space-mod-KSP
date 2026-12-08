@@ -67,6 +67,7 @@
     <button class="tabbtn" data-t="overlay">Overlay de telemetría</button>
     <button class="tabbtn" data-t="spacex">Estilo SpaceX (Falcon 9)</button>
     <button class="tabbtn" data-t="kalypso">Satélites KALYPSO</button>
+    <button class="tabbtn" data-t="gps">Satélites GPS</button>
     <button class="tabbtn" data-t="planes">Planes de vuelo</button>
     <small>Enlaces</small>
     <a class="lnk" style="padding:0 12px" href="telemetria-directo.html" target="_blank">telemetria-directo</a>
@@ -297,6 +298,25 @@
   </div>
 </section>
 
+<section class="tab" id="gps">
+  <h2>SATÉLITES GPS</h2>
+  <div class="grid">
+    <div class="block">
+      <h3>SOLTAR DEL PORTASATÉLITES</h3>
+      <p class="h">Cada clic suelta un satélite del Portasatélites GPS. Queda con el nombre GPS III-01, 02… y abre las alas solo a los 20 s (GpsAlasAuto en ajustes.txt).
+        La nave del portasatélites tiene que estar cerca de la nave activa (cargada en KSP) y sin la cofia. Para los cuatro de un plano, soltá uno en cada apoapsis de la órbita de espera
+        (el panel GPS del juego dice cuál es).</p>
+      <button class="b pri" onclick="soltarGps()">Soltar un satélite</button>
+      <p class="h" id="gpsst" style="margin:12px 0 0"></p>
+    </div>
+    <div class="block">
+      <h3>SEÑAL DE LA NAVE ACTIVA</h3>
+      <p class="h" id="gpsinfo">Consultando a KSP…</p>
+      <p class="h">Para el stream: <b>gps.html</b> muestra esta señal arriba a la izquierda, con fondo transparente (se esconde fuera de vuelo).</p>
+    </div>
+  </div>
+</section>
+
 <section class="tab" id="planes">
   <h2>PLANES DE VUELO</h2>
   <div class="block" style="margin-bottom:24px">
@@ -409,6 +429,22 @@ async function ordenKalypso(q, el, pregunta) {
   try { await post('/kalypso/' + q); $(el).textContent = 'Orden enviada a las ' + new Date().toLocaleTimeString(); }
   catch (e) { $(el).textContent = msg(e, 'No se pudo: ¿está KSP abierto (y reiniciado con el mod nuevo)?'); }
 }
+
+// GPS: soltar un satélite del portasatélites y la señal de la nave activa (GET/POST /gps, Gps.cs en el mod)
+async function soltarGps() {
+  if (!confirm('¿Soltar un satélite GPS?')) return;
+  try { await post('/gps'); $('gpsst').textContent = 'Orden enviada a las ' + new Date().toLocaleTimeString(); }
+  catch (e) { $('gpsst').textContent = msg(e, 'No se pudo: ¿está KSP abierto (y reiniciado con el mod nuevo)?'); }
+}
+async function gpsPoll() {
+  try {
+    const g = await (await fetch(BASE + '/gps', { cache: 'no-store' })).json();
+    $('gpsinfo').textContent = !g ? 'Sin vuelo en curso.'
+      : !g.fix ? g.nave + ': sin señal, ' + g.satelites + ' satélites a la vista (hacen falta 4). En órbita: ' + g.enOrbita + '.'
+      : g.nave + ': ' + g.satelites + ' satélites, precisión ±' + Math.round(g.precision) + ' m. A ' + g.destino + ': ' + (g.distancia / 1000).toFixed(1) + ' km, rumbo ' + Math.round(g.rumbo) % 360 + '°. En órbita: ' + g.enOrbita + '.';
+  } catch (e) { $('gpsinfo').textContent = 'KSP no responde'; }
+}
+setInterval(gpsPoll, 1000); gpsPoll();
 
 // planes de vuelo (Planes.cs en el mod): guardar la línea de tiempo del último lanzamiento y elegir cuál usa la plataforma (cfg.plan)
 let planes = [], vuelo = null, planHtml = '';
